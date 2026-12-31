@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSimulationStream } from './sse'
 import { Building } from './components/Building'
+import { CarPanel } from './components/CarPanel'
 import { EventLog, type LogEntry } from './components/EventLog'
 import { pressCar, pressHall, resetSimulation } from './api'
 import { onApiError, reportApiError } from './notify'
@@ -27,6 +28,9 @@ export function App() {
   const eventSeq = useRef(0)
   // 失敗を console にしか出さないと、409（割当不能）などでボタンが黙って消灯するだけになる。
   const [apiError, setApiError] = useState<string | null>(null)
+  // 操作盤に出す号機。reset で号機構成が変わると ID が消えることがあるので、
+  // 見つからなければ先頭に戻す（描画時に解決し、古い ID を state に残さない）。
+  const [selectedId, setSelectedId] = useState<string | null>(null)
 
   useEffect(() => onApiError(setApiError), [])
 
@@ -38,7 +42,9 @@ export function App() {
 
   useEffect(() => {
     if (!state || !state.events || state.events.length === 0) return
-    const stamped = state.events.map((event) => ({ id: eventSeq.current++, event }))
+    // ログは新しい順に並べる。同じ tick の中も発生順の逆にしないと
+    // 「乗せました」の下に「着きました」が来て読む順が崩れる。
+    const stamped = state.events.map((event) => ({ id: eventSeq.current++, event })).reverse()
     setEventLog((prev) => [...stamped, ...prev].slice(0, MAX_EVENT_LOG))
   }, [state])
 
@@ -131,27 +137,33 @@ export function App() {
     resetSimulation().catch((err) => reportApiError('リセット', err))
   }
 
+  const selected = state?.elevators.find((e) => e.id === selectedId) ?? state?.elevators[0]
+  const waiting = state?.hallCalls.length ?? 0
+
   return (
     <div className="app">
       <header className="app-header">
-        <div className="brand">
-          <div className="brand-mark" aria-hidden />
-          <div className="brand-text">
-            <h1>elevator-go</h1>
-            <div className="brand-sub">Operation Simulator</div>
-          </div>
+        <div className="app-title">
+          <h1>エレベーターのうごき</h1>
+          <p className="app-now" aria-live="polite">
+            {!state
+              ? 'つないでいます…'
+              : waiting > 0
+                ? `${waiting}か所でお客さんが待っています`
+                : 'いま待っているお客さんはいません'}
+          </p>
         </div>
-        <div className="tick">
-          <span className="tick-dot" aria-hidden />
-          <span className="tick-label">TICK</span>
-          <span className="tick-value">{state?.tick ?? '—'}</span>
+        <div className="app-tools">
+          <span className="app-tick">
+            経過 <span className="num">{state?.tick ?? '—'}</span>
+          </span>
+          <a className="tool" href="/docs" target="_blank" rel="noreferrer">
+            API の説明を見る
+          </a>
+          <button className="tool" onClick={onReset}>
+            はじめからやり直す
+          </button>
         </div>
-        <a className="header-link" href="/docs" target="_blank" rel="noreferrer">
-          API Docs
-        </a>
-        <button className="reset" onClick={onReset}>
-          Reset
-        </button>
       </header>
       {apiError !== null && (
         <div className="error-banner" role="alert">
@@ -165,19 +177,30 @@ export function App() {
           </button>
         </div>
       )}
-      {state ? (
+      {state && selected ? (
         <>
-          <Building
-            state={state}
-            optimisticHall={optimisticHall}
-            optimisticCar={optimisticCar}
-            onHallPress={onHallPress}
-            onCarPress={onCarPress}
-          />
+          <div className="stage">
+            <Building
+              state={state}
+              selectedId={selected.id}
+              onSelect={setSelectedId}
+              optimisticHall={optimisticHall}
+              onHallPress={onHallPress}
+            />
+            <CarPanel
+              elevators={state.elevators}
+              selected={selected}
+              onSelect={setSelectedId}
+              optimisticFloors={optimisticCar.get(selected.id) ?? new Set()}
+              onCarPress={onCarPress}
+            />
+          </div>
           <EventLog entries={eventLog} />
         </>
+      ) : state ? (
+        <p className="loading">エレベーターがありません。「はじめからやり直す」で既定の構成に戻せます。</p>
       ) : (
-        <p className="loading">接続中…</p>
+        <p className="loading">つないでいます…</p>
       )}
     </div>
   )
