@@ -2,6 +2,14 @@ package elevator
 
 import "fmt"
 
+// 建物の階数と号機数の上限。状態の全量を tick ごとに全 SSE 購読者へ配信するので、
+// 上限が無いと 1 回の reset でサーバー全体を重くできる。値は UI が 1 画面で扱える
+// 規模を目安にしたもので、ドメイン上の必然ではない。
+const (
+	MaxFloors    = 200
+	MaxElevators = 16
+)
+
 type BuildingSpec struct {
 	min Floor
 	max Floor
@@ -10,6 +18,9 @@ type BuildingSpec struct {
 func NewBuildingSpec(min, max Floor) (BuildingSpec, error) {
 	if min.Value() >= max.Value() {
 		return BuildingSpec{}, fmt.Errorf("%w: min=%d max=%d", ErrInvalidBuildingSpec, min.Value(), max.Value())
+	}
+	if floors := max.Value() - min.Value() + 1; floors > MaxFloors {
+		return BuildingSpec{}, fmt.Errorf("%w: %d floors exceeds limit %d", ErrInvalidBuildingSpec, floors, MaxFloors)
 	}
 	return BuildingSpec{min: min, max: max}, nil
 }

@@ -13,6 +13,7 @@
 
 ### `BuildingSpec`
 - `min >= max` で `NewBuildingSpec` がエラー
+- 階数が `MaxFloors`（200）ちょうどは可、超えるとエラー
 - `Contains` が範囲内/外を正しく判定
 - `CanCall(maxFloor, up)` → `false`
 - `CanCall(minFloor, down)` → `false`

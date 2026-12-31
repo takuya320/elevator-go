@@ -417,6 +417,7 @@ components:
     FloorRange:
       type: object
       required: [min, max]
+      description: 階数（max - min + 1）は最大 200。超えると 400 INVALID_REQUEST。
       properties:
         min:
           type: integer
@@ -555,9 +556,12 @@ components:
         階範囲は建物共通（BuildingSpec）で号機ごとには持たない。
         スキップフロア・専用号機は docs/behavior.md §5 でスコープ外としているため、
         号機ごとの floorRange は受け付けない。範囲を変えるときは POST /simulation/reset。
+        号機は建物全体で最大 16 台。超えると 400 INVALID_REQUEST。
       properties:
         id:
           type: string
+          minLength: 1
+          maxLength: 64
           example: ev-3
         initialFloor:
           type: integer
@@ -703,6 +707,8 @@ components:
       properties:
         id:
           type: string
+          minLength: 1
+          maxLength: 64
           example: ev-1
         initialFloor:
           type: integer
@@ -724,6 +730,8 @@ components:
           $ref: '#/components/schemas/FloorRange'
         elevators:
           type: array
+          maxItems: 16
+          description: 号機は最大 16 台。超えると 400 INVALID_REQUEST。
           items:
             $ref: '#/components/schemas/ElevatorInit'
 

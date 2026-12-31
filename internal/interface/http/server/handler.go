@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"elevator-go/internal/interface/http/oapi"
@@ -53,8 +55,8 @@ func (h *Handler) GetVisibleElevators(w http.ResponseWriter, r *http.Request, fl
 
 func (h *Handler) PressHallButton(w http.ResponseWriter, r *http.Request, floor oapi.FloorPath) {
 	var body oapi.HallCallCreateRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeBadRequest(w, "invalid JSON body")
+	if err := decodeBody(r, &body); err != nil {
+		writeBadRequest(w, err.Error())
 		return
 	}
 	out, err := h.deps.PressHallButton.Execute(r.Context(), usecase.PressHallButtonInput{
@@ -75,8 +77,8 @@ func (h *Handler) PressHallButton(w http.ResponseWriter, r *http.Request, floor 
 
 func (h *Handler) PressCarButton(w http.ResponseWriter, r *http.Request, elevatorId oapi.ElevatorIdPath) {
 	var body oapi.CarCallCreateRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeBadRequest(w, "invalid JSON body")
+	if err := decodeBody(r, &body, "destinationFloor"); err != nil {
+		writeBadRequest(w, err.Error())
 		return
 	}
 	if err := h.deps.PressCarButton.Execute(r.Context(), usecase.PressCarButtonInput{
@@ -122,8 +124,8 @@ func (h *Handler) GetElevator(w http.ResponseWriter, r *http.Request, elevatorId
 
 func (h *Handler) CreateElevator(w http.ResponseWriter, r *http.Request) {
 	var body oapi.ElevatorCreateRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeBadRequest(w, "invalid JSON body")
+	if err := decodeBody(r, &body, "id", "initialFloor"); err != nil {
+		writeBadRequest(w, err.Error())
 		return
 	}
 	out, err := h.deps.AddElevator.Execute(r.Context(), usecase.AddElevatorInput{
@@ -182,8 +184,8 @@ func (h *Handler) applyOperationState(w http.ResponseWriter, r *http.Request, el
 
 func (h *Handler) PatchElevator(w http.ResponseWriter, r *http.Request, elevatorId oapi.ElevatorIdPath) {
 	var body oapi.ElevatorPatchRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeBadRequest(w, "invalid JSON body")
+	if err := decodeBody(r, &body); err != nil {
+		writeBadRequest(w, err.Error())
 		return
 	}
 	in := usecase.PatchElevatorInput{ElevatorID: elevatorId}
@@ -238,10 +240,16 @@ func (h *Handler) CancelHallCall(w http.ResponseWriter, r *http.Request, callId 
 
 func (h *Handler) ResetSimulation(w http.ResponseWriter, r *http.Request) {
 	in := usecase.ResetSimulationInput{}
-	if r.ContentLength != 0 {
+	raw, err := readBody(r)
+	if err != nil {
+		writeBadRequest(w, err.Error())
+		return
+	}
+	// 空 body は「すべて既定値」。UI の reset ボタンや curl -X POST がこれに当たる。
+	if len(bytes.TrimSpace(raw)) != 0 {
 		var body oapi.SimulationResetRequest
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			writeBadRequest(w, "invalid JSON body")
+		if err := decodeResetBody(raw, &body); err != nil {
+			writeBadRequest(w, err.Error())
 			return
 		}
 		if body.FloorRange != nil {
@@ -278,4 +286,29 @@ func (h *Handler) ResetSimulation(w http.ResponseWriter, r *http.Request) {
 		resp.Elevators = append(resp.Elevators, elevatorInitToOAPI(e))
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// 入れ子（floorRange / elevators[]）の必須キーまで確認する。
+func decodeResetBody(raw []byte, body *oapi.SimulationResetRequest) error {
+	if err := decodeJSON(raw, body); err != nil {
+		return err
+	}
+	var nested struct {
+		FloorRange json.RawMessage   `json:"floorRange"`
+		Elevators  []json.RawMessage `json:"elevators"`
+	}
+	if err := json.Unmarshal(raw, &nested); err != nil {
+		return errInvalidJSON
+	}
+	if body.FloorRange != nil {
+		if err := decodeJSON(nested.FloorRange, &struct{}{}, "min", "max"); err != nil {
+			return fmt.Errorf("floorRange: %w", err)
+		}
+	}
+	for i, e := range nested.Elevators {
+		if err := decodeJSON(e, &struct{}{}, "id", "initialFloor"); err != nil {
+			return fmt.Errorf("elevators[%d]: %w", i, err)
+		}
+	}
+	return nil
 }

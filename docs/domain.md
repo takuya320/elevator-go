@@ -668,9 +668,10 @@ var (
     ErrInvalidOperationState    = errors.New("invalid operation state")     // PATCH の operationState 検証
     ErrElevatorNotFound         = errors.New("elevator not found")
     ErrElevatorAlreadyExists    = errors.New("elevator already exists")     // reset 入力の重複 ID
+    ErrTooManyElevators         = errors.New("too many elevators")          // MaxElevators (16) 超過
     ErrElevatorNotRunning       = errors.New("elevator is not running")
     ErrNoAvailableElevator      = errors.New("no available elevator")
-    ErrInvalidBuildingSpec      = errors.New("invalid building spec")
+    ErrInvalidBuildingSpec      = errors.New("invalid building spec")       // min >= max / MaxFloors (200) 超過
 )
 ```
 
@@ -684,6 +685,7 @@ var (
 | `ErrInvalidDoorState`         | `INVALID_REQUEST`     | 400         |
 | `ErrInvalidOperationState`    | `INVALID_REQUEST`     | 400         |
 | `ErrElevatorAlreadyExists`    | `INVALID_REQUEST`     | 400         |
+| `ErrTooManyElevators`         | `INVALID_REQUEST`     | 400         |
 | `ErrElevatorNotFound`         | `ELEVATOR_NOT_FOUND`  | 404         |
 | `ErrElevatorNotRunning` / `ErrNoAvailableElevator` | `INVALID_STATE`       | 409         |
 

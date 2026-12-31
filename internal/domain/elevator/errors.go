@@ -14,6 +14,7 @@ var (
 	ErrInvalidHallCallStatus    = errors.New("invalid hall call status")
 	ErrElevatorNotFound         = errors.New("elevator not found")
 	ErrElevatorAlreadyExists    = errors.New("elevator already exists")
+	ErrTooManyElevators         = errors.New("too many elevators")
 	ErrHallCallNotFound         = errors.New("hall call not found")
 	ErrElevatorNotRunning       = errors.New("elevator is not running")
 	ErrNoAvailableElevator      = errors.New("no available elevator")
