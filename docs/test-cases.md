@@ -20,10 +20,10 @@
 - `CanCall(floor, idle)` → `false`
 - `CanCall(範囲外, *)` → `false`
 
-### `StopSchedule`
-- 空の状態で `IsEmpty() == true`
-- 同じ階を 2 回 `Add` しても `Floors()` の長さは 1
-- `Remove` で除去できる、未登録階の `Remove` は no-op
+### `floorSet`
+- 同じ階を 2 回 `add` しても 1 件
+- `sorted()` は昇順（地下階を含む）
+- `remove` で除去できる、未登録階の `remove` は no-op
 
 ### `Direction` / `DoorState` / `OperationState` / `HallCallStatus`
 - 文字列値が API 仕様 (`docs/api.md` §2) と一致
@@ -33,28 +33,46 @@
 ## 2. `Elevator` Entity
 
 ### 初期状態
-- `NewElevator(id, initial)` → `currentFloor=initial`, `direction=idle`, `doorState=closed`, `operationState=running`, `stopSchedule` 空
+- `NewElevator(id, initial)` → `currentFloor=initial`, `direction=idle`, `doorState=closed`, `operationState=running`, `carCalls` 空
 
-### `addDestination`
-- 通常追加で `stopSchedule` に入る
-- 現在階と同じ階を指定 → `doorState=open`、`stopSchedule` には**入らない**
+### `pressCarButton`
+- 通常追加で `carCalls` に入る
+- 現在階と同じ階を指定 → `doorState=open`、`carCalls` には**入らない**
 - `operationState=stopped` で呼ぶ → `ErrElevatorNotRunning`
 - `operationState=maintenance` で呼ぶ → `ErrElevatorNotRunning`
 
 ### `advanceOneTick` (§1.1, §4.1)
 - `running, idle, closed, empty` で tick → 何も変わらない
-- `running, idle, closed, schedule={5}` (current=3) で tick → `currentFloor=4`, `direction=up`, `closed`
-- 移動して目的階到達 → `currentFloor=5`, `door=open`, `schedule` から `5` が消える
+- `running, idle, closed, carCalls={5}` (current=3) で tick → `currentFloor=4`, `direction=up`, `closed`
+- 移動して目的階到達 → `currentFloor=5`, `door=open`, `carCalls` から `5` が消える。先に用事が無ければ `direction=idle`
 - `door=open, dwell>0` で tick → `door=open` のまま、dwell を 1 消費して終了
 - `door=open, dwell=0` で tick → `door=closed`、移動しない（同 tick で動かない）
-- 自動帰還オンで `idle, closed, empty, current!=home` で tick → home を schedule に積み 1 階移動
-- `stopSchedule` が空になった次の tick → `direction=idle`
+- 自動帰還オンで `idle, closed, empty, current!=home` で tick → home へ 1 階回送（停止要求には積まない）
+- 停止要求が無くなって扉が閉まる tick → `direction=idle`
 - `operationState=stopped` で tick → 状態変化なし
 
 ### 停止順序 (§2)
-- `current=3, direction=up, schedule={2,5,7}` → 次の到達順は `5, 7, 2`
-- `current=8, direction=down, schedule={3,6,10}` → 次の到達順は `6, 3, 10`
-- `current=5, direction=idle, schedule={2,7}` → 最初に向かうのは距離が近い `7`
+- `current=3, 上昇中, carCalls={2,5,7}` → 到達順は `5, 7, 2`
+- `current=8, 下降中, carCalls={3,6,10}` → 到達順は `6, 3, 10`
+- `current=5, idle, carCalls={2,7}` → 最初に向かうのは距離が近い `7`
+
+### 方向つきの停止 (§2.2, §2.3)
+- 上昇中の号機は、途中の階の「下」呼びでは止まらない。先の用事を済ませ、折り返してから消化する
+- 逆方向の呼びが複数あるときは最も先の階で折り返し、手前は戻りで拾う
+- 着いた階で折り返すなら、着いた時点で出発方向が反転する。同じ階の呼びはその方向のものだけ即時に受ける
+- ホール呼びに応じて約束した出発方向は、行先が押されないまま閉扉すると決め直される
+- 「閉」ボタンでも約束は決め直される
+- 扉を開けたまま止めて再開しても、約束と逆方向の呼びは受けない
+- 走行中に止めると `direction=idle` になる。かご内の行先は残り、再開すると向かう
+
+### 自動帰還 (§2.4)
+- 回送中にホーム階を変える → 新しいホーム階へ向かう
+- 回送中に自動帰還を切る → その場で止まる
+- 回送中の号機は配車上 idle と同じ扱い（逆方向の呼びでも近ければ引き受ける）
+
+### 生存性
+- 乱数（seed 固定）で呼びと行先を押し続けたあと、押すのをやめれば全て消化され、全号機が扉を閉じて idle に戻る
+- 呼びを消化した号機は、必ずその呼びの方向へ出発を約束している
 
 ---
 
@@ -83,7 +101,7 @@
 ## 5. `ElevatorBank` Aggregate Root
 
 ### `PressHallButton`
-- 通常呼び → 新規 `HallCall` 作成、`assigned` 状態、対象号機の `stopSchedule` に階が追加される
+- 通常呼び → 新規 `HallCall` 作成、`assigned` 状態。号機の `carCalls` には入らない（ホール呼びの階でかご内ボタンを点けない）
 - 同じ `(floor, direction)` で `waiting`/`assigned` がある → 既存をそのまま返し、新規作成しない
 - 最上階で `up` → `ErrInvalidHallCallDirection`
 - 最下階で `down` → `ErrInvalidHallCallDirection`
@@ -92,7 +110,7 @@
 - 全号機 `stopped` / `maintenance` → `ErrNoAvailableElevator`、`HallCall` は登録されない（副作用なし）
 
 ### `PressCarButton`
-- 通常指定 → 該当号機の `stopSchedule` に追加
+- 通常指定 → 該当号機の `carCalls` に追加
 - 範囲外階 → `ErrInvalidDestinationFloor`
 - 存在しない `elevatorID` → `ErrElevatorNotFound`
 - `operationState != running` の号機 → `ErrElevatorNotRunning`
@@ -100,7 +118,8 @@
 
 ### `AdvanceOneTick`
 - 全号機の `advanceOneTick` を呼ぶ
-- 割当済み `HallCall` の階で号機が開扉 → `served` に遷移
+- 割当済み `HallCall` の階で号機が開扉し、出発方向が呼びと合う → `served` に遷移
+- 取り消した呼びの階へは向かわない
 - `served` 後に再度 tick しても多重遷移しない
 
 ### 参照系・追加系（HTTP ハンドラ）
@@ -114,13 +133,14 @@
 - `GET /floors/{floor}/hall-calls` → 階がリソースなので範囲外は 400 `OUT_OF_RANGE`
 
 ### 再割当 (`behavior.md` §3.4)
-- 割当先が `stopped` になり他号機が居る → 次 tick でその号機に `assigned` し直し、`StopSchedule` にも積まれる
+- 割当先が `stopped` になり他号機が居る → 次 tick でその号機に `assigned` し直し、その tick から動き出す。元の担当は再開してもその階へ行かない
 - 引き受けられる号機がゼロ → `waiting` に戻るが呼びは残る（`HallCalls()` から消えない）
 - `waiting` のまま tick を重ねても状態は変わらない
 - 号機が `running` に復帰 → 次 tick で再び `assigned`
 - 割当先が「開」保持で他階に留まり、動ける他号機が居る → 次 tick でその号機に振り直す
 - 「開」保持中の号機しか居ない → 新規呼びは拒否せず受理、`assigned` のまま保持し、閉で応答
-- 「開」保持中の号機が居る階の呼び → その号機が即時 `served`
+- 「開」保持中の号機が居る階の呼び → 約束している出発方向と合えば、その号機が即時 `served`
+- 「開」保持中の号機が居る階の、約束と逆方向の呼び → 動ける他号機へ振り直す
 - イベント: 再割当時は `HallCallReassigned{ElevatorID: 新号機}`、割当解除時は `ElevatorID` 空。
   `waiting` 滞留中は毎 tick 発行しない
 
@@ -142,9 +162,9 @@
 ### シナリオ A: 単独号機の往復
 ```text
 setup: building 1-10, elevator ev-1 at 1F
-1. PressHallButton(5, up)        → ev-1 に割当、schedule={5}
+1. PressHallButton(5, up)        → ev-1 に割当
 2. tick × 4                       → ev-1: 5F, door=open, HallCall served
-3. PressCarButton(ev-1, 8)        → schedule={8}
+3. PressCarButton(ev-1, 8)        → carCalls={8}
 4. tick × 1                       → door=open のまま（dwell 消費）
 5. tick × 1                       → door=closed
 6. tick × 3                       → ev-1: 8F, door=open
@@ -163,7 +183,7 @@ setup: ev-1 at 1F, ev-2 at 10F
 ## 7. テスト命名規則
 
 ```text
-TestElevator_AddDestination_AddsToStopSchedule
+TestElevator_pressCarButton
 TestElevator_AdvanceOneTick_OpensDoorOnArrival
 TestElevatorBank_PressHallButton_RejectsTopFloorUp
 ```

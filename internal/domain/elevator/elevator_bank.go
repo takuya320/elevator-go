@@ -97,7 +97,8 @@ func (b *ElevatorBank) HallCalls() []*HallCall {
 // 動作:
 //   - active な (floor, direction) があれば既存を created=false で返す（冪等）
 //   - 配車失敗時は call を登録しない（無副作用）
-//   - 成功時のみ assigned 状態で登録、対象号機の schedule に追加し created=true
+//   - 成功時のみ assigned 状態で登録し created=true。号機がその階に居てすぐ応じ
+//     られるときは、その場で served まで進める
 //
 // id, createdAt はドメインを ID 生成・clock から切り離すため呼び出し側から渡す。
 func (b *ElevatorBank) PressHallButton(
@@ -127,27 +128,9 @@ func (b *ElevatorBank) PressHallButton(
 	if err != nil {
 		return nil, false, err
 	}
-	if err := newCall.assignTo(candidate.ID()); err != nil {
+	served, err := b.assign(newCall, candidate)
+	if err != nil {
 		return nil, false, err
-	}
-	if err := candidate.addDestination(floor); err != nil {
-		// 防御的: SelectElevator は running しか返さないので通常は失敗しない。
-		return nil, false, err
-	}
-	// 同階指定で addDestination が即時開扉した場合、次の tick で扉が閉まる前に
-	// served にしないと AdvanceOneTick の serve 判定が取りこぼし、call が永久に
-	// assigned のまま残る。
-	// idle 号機が同階呼びを受けたときは、出発方向を call の方向に確定する
-	// （以後同階の逆方向呼びは dispatchCandidates で除外できるようにするため）。
-	// 方向不整合の候補は dispatchCandidates ですでに除外しているため、ここでは
-	// 方向ガードを重ねず、コミットだけ行う。
-	served := false
-	if candidate.IsAtFloorWithDoorOpen(floor) {
-		if candidate.Direction() == DirectionIdle {
-			candidate.direction = direction
-		}
-		newCall.markServed()
-		served = true
 	}
 	b.hallCalls[id] = newCall
 	b.emit(HallCallRequested{CallID: id, Floor: floor, Direction: direction, ElevatorID: candidate.ID()})
@@ -157,16 +140,48 @@ func (b *ElevatorBank) PressHallButton(
 	return newCall, true, nil
 }
 
+// 呼びを号機に割り当てる。号機がその階に居てすぐ応じられるなら、その場で served に
+// する（次の tick まで待つと、扉が閉まりかけの号機を取りこぼす）。
+// 失敗時は何も書き換えない。
+func (b *ElevatorBank) assign(c *HallCall, e *Elevator) (served bool, err error) {
+	if !e.IsRunning() {
+		// policy は外から差し替えられるので、集約の不変条件はここで守る。
+		return false, fmt.Errorf("%w: elevator=%s state=%s", ErrElevatorNotRunning, e.ID(), e.OperationState())
+	}
+	if err := c.assignTo(e.ID()); err != nil {
+		return false, err
+	}
+	if e.answerHallCallHere(c.Floor(), c.Direction()) {
+		c.markServed()
+		return true, nil
+	}
+	return false, nil
+}
+
+// 号機に割当済みのホール呼び。号機の停止要求のうちホール呼びの分はここから導出する。
+func (b *ElevatorBank) hallStopsOf(eid ElevatorID) []hallStop {
+	var out []hallStop
+	for _, c := range b.HallCalls() {
+		if c.Status() != HallCallStatusAssigned {
+			continue
+		}
+		if assigned := c.AssignedElevatorID(); assigned != nil && *assigned == eid {
+			out = append(out, hallStop{floor: c.Floor(), direction: c.Direction()})
+		}
+	}
+	return out
+}
+
 // 同階で逆方向の呼びを既に背負っている号機を候補から外す。「上ボタンで開いた
 // 号機が続けて下ボタンも飲み込む」のを防ぐ核となるフィルタ。除外条件は 2 つ:
 //
 //  1. その号機に同階の逆方向 active call が既にアサインされている
 //     （未到着時の重複アサイン防止）
-//  2. 扉開きで逆方向にコミット中（idle 同階受け入れ後の direction で判定）
+//  2. 扉開きで逆方向に出発を約束している
 //
 // 候補が空になった場合は ErrNoAvailableElevator を policy が返す（1 号機運用で
-// 同時押しした場合の 2 回目は 409 になるが、扉が閉じれば direction が idle に
-// 戻り再度受け入れ可能になる）。
+// 同時押しした場合の 2 回目は 409 になるが、扉が閉じれば約束が決め直されて
+// 再度受け入れ可能になる）。
 //
 // 「開」保持で他階に留まっている号機は後回しにする。閉が押されるまで動かないので、
 // 動ける号機が他に居るのにそちらへ割り当てると呼びが応答されないまま張り付く。
@@ -180,10 +195,10 @@ func (b *ElevatorBank) dispatchCandidates(floor Floor, direction Direction) []*E
 		if b.hasOppositeAssignment(e.ID(), floor, direction) {
 			continue
 		}
-		if e.IsAtFloorWithDoorOpen(floor) && !canServe(e.Direction(), direction) {
+		if e.IsAtFloorWithDoorOpen(floor) && !canServe(e.committedDirection(), direction) {
 			continue
 		}
-		if e.isHeldAwayFrom(floor) {
+		if e.isHeldUnableToAnswer(floor, direction) {
 			held = append(held, e)
 			continue
 		}
@@ -211,8 +226,8 @@ func (b *ElevatorBank) hasOppositeAssignment(eid ElevatorID, floor Floor, direct
 	return false
 }
 
-// 号機の「現在の出発方向コミット」が呼び方向を取れるか。
-// idle はまだ未コミット扱いとして両方向とも取れる。
+// 号機が約束している方向で、その方向の呼びに応じられるか。
+// idle はまだ約束が無いので両方向とも取れる。
 func canServe(elevatorDir, callDir Direction) bool {
 	return elevatorDir == DirectionIdle || elevatorDir == callDir
 }
@@ -260,12 +275,14 @@ func (b *ElevatorBank) PatchElevator(id ElevatorID, p ElevatorPatch) (*Elevator,
 	}
 	if p.Direction != nil {
 		e.direction = *p.Direction
+		// 回送中の印を残すと、書き込んだ方向が約束として扱われない。
+		e.returning = false
 	}
 	if p.DoorState != nil {
 		e.doorState = *p.DoorState
 	}
 	if p.OperationState != nil && *p.OperationState != prevState {
-		e.operationState = *p.OperationState
+		e.setOperationState(*p.OperationState, b.hallStopsOf(id))
 		b.emit(ElevatorStateChanged{ElevatorID: id, From: prevState, To: *p.OperationState})
 	}
 	if p.HomeFloor != nil {
@@ -293,12 +310,13 @@ func (b *ElevatorBank) CloseDoor(eid ElevatorID) (*Elevator, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrElevatorNotFound, eid)
 	}
-	e.closeDoor()
+	e.closeDoor(b.hallStopsOf(eid))
 	return e, nil
 }
 
 // 既存 hall call をキャンセル状態に遷移させる。
-// schedule や elevator state には触れない（予定階に到着しても serve 判定は走らない）。
+// 号機の停止要求は割当済みの呼びから導出するので、取り消した時点で担当号機は
+// その階へ向かわなくなる。
 func (b *ElevatorBank) CancelHallCall(id HallCallID) error {
 	c, ok := b.hallCalls[id]
 	if !ok {
@@ -319,14 +337,14 @@ func (b *ElevatorBank) PressCarButton(eid ElevatorID, dest Floor) error {
 		return fmt.Errorf("%w: floor=%d outside [%d, %d]",
 			ErrInvalidDestinationFloor, dest.Value(), b.spec.Min().Value(), b.spec.Max().Value())
 	}
-	if err := e.addDestination(dest); err != nil {
+	if err := e.pressCarButton(dest); err != nil {
 		return err
 	}
 	b.emit(CarCallRequested{ElevatorID: eid, Floor: dest})
 	return nil
 }
 
-// 各号機を進めた後、open 中の階に対応する assigned な hall call を served にする。
+// 各号機を進めた後、扉を開けている階の assigned な hall call を served にする。
 // 進行と served 判定を別段階に分けることで多重遷移を避ける。
 func (b *ElevatorBank) AdvanceOneTick() {
 	// 号機を進める前に振り直す。この tick 中に新しい割当先が動き出せるようにするため。
@@ -334,7 +352,7 @@ func (b *ElevatorBank) AdvanceOneTick() {
 	// tick 内で扉が open に遷移した号機を arrived として記録。
 	for _, e := range b.sortedElevators() {
 		prevDoor := e.DoorState()
-		e.advanceOneTick()
+		e.advanceOneTick(b.hallStopsOf(e.ID()))
 		if prevDoor != DoorStateOpen && e.DoorState() == DoorStateOpen {
 			b.emit(ElevatorArrived{ElevatorID: e.ID(), Floor: e.CurrentFloor()})
 		}
@@ -351,11 +369,9 @@ func (b *ElevatorBank) AdvanceOneTick() {
 		if !ok {
 			continue
 		}
-		// serve は方向を見ない（扉開きで同階に居れば消化）。同階の up/down 両方が
-		// 同号機にアサインされる事態は dispatchCandidates で防いであるので、ここで
-		// 重ねて方向ガードを掛けると、SCAN 配車で「上昇途中に下方向呼びの階を
-		// 通過したとき serve できず詰まる」regression を生む。
-		if e.IsAtFloorWithDoorOpen(c.Floor()) {
+		// 扉が開いていても、号機が約束した出発方向と逆の呼びは消化しない。呼びは
+		// 停止要求として残り、号機が折り返して戻ったときに消化される。
+		if e.IsAtFloorWithDoorOpen(c.Floor()) && e.answerHallCallHere(c.Floor(), c.Direction()) {
 			c.markServed()
 			b.emit(HallCallServed{CallID: c.ID(), Floor: c.Floor(), ElevatorID: *eid})
 		}
@@ -386,15 +402,14 @@ func (b *ElevatorBank) pruneCompletedHallCalls() {
 	}
 }
 
-// 割当先が応答できなくなった呼び（非 running、または「開」保持で他階に留まっている）を
+// 割当先が応答できなくなった呼び（非 running、または「開」保持でその呼びに応じられない）を
 // 他号機へ振り直す。実機の群管理は号機が休止すると抱えていた呼びを他号機へ再配車する
 // ため、動かない号機に呼びが張り付いて永久に応答されない状態を避ける。受け入れられる
 // 号機が無い間は waiting で保持し、次 tick 以降に再試行する（呼び自体は消さない =
 // ホールボタンは点灯し続ける）。
 //
-// 停止した号機の stopSchedule からは対象階を消さない。schedule は car call と
-// hall call の由来を区別しないため、消すと同階の car call まで落ちてしまう。
-// 結果として復帰後に 1 回だけ余分に停止するが、乗客を取りこぼすより安全側。
+// 元の担当号機は、割当が外れた時点でその階へ向かう理由を失う（かご内で同じ階が
+// 押されていれば、その行先としては残る）。
 func (b *ElevatorBank) reassignHallCalls() {
 	for _, c := range b.HallCalls() {
 		if !c.IsActive() || b.assigneeCanRespond(c) {
@@ -414,12 +429,9 @@ func (b *ElevatorBank) reassignHallCalls() {
 			// ので何もしない（毎 tick の reassigned イベント連打を避ける）。
 			continue
 		}
-		if err := c.assignTo(candidate.ID()); err != nil {
-			// 防御的: IsActive を確認済みなので通常は失敗しない。
-			continue
-		}
-		if err := candidate.addDestination(c.Floor()); err != nil {
-			// 防御的: SelectElevator は running しか返さない。
+		served, err := b.assign(c, candidate)
+		if err != nil {
+			// 防御的: active な呼びと、policy が返す running の号機なので通常は失敗しない。
 			continue
 		}
 		b.emit(HallCallReassigned{
@@ -428,6 +440,9 @@ func (b *ElevatorBank) reassignHallCalls() {
 			Direction:  c.Direction(),
 			ElevatorID: candidate.ID(),
 		})
+		if served {
+			b.emit(HallCallServed{CallID: c.ID(), Floor: c.Floor(), ElevatorID: candidate.ID()})
+		}
 	}
 }
 
@@ -437,7 +452,7 @@ func (b *ElevatorBank) assigneeCanRespond(c *HallCall) bool {
 		return false
 	}
 	e, ok := b.elevators[*eid]
-	return ok && e.IsRunning() && !e.isHeldAwayFrom(c.Floor())
+	return ok && e.IsRunning() && !e.isHeldUnableToAnswer(c.Floor(), c.Direction())
 }
 
 func (b *ElevatorBank) VisibleElevatorsFrom(viewer Floor) ([]VisibleElevator, error) {
