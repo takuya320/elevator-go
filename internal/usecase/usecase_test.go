@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -173,8 +174,8 @@ func TestPressCarButton(t *testing.T) {
 	}
 	bank, _ := f.repo.Find(f.ctx)
 	ev, _ := bank.Elevator("ev-1")
-	if !ev.HasDestination(elevator.NewFloor(7)) {
-		t.Errorf("ev-1 schedule should contain 7")
+	if !slices.ContainsFunc(ev.CarCalls(), elevator.NewFloor(7).Equals) {
+		t.Errorf("ev-1 car calls should contain 7, got %v", ev.CarCalls())
 	}
 }
 

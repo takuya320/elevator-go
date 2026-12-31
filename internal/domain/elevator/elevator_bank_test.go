@@ -2,6 +2,7 @@ package elevator
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -106,7 +107,7 @@ func TestBank_PressHallButton(t *testing.T) {
 			wantWant: &want{Created: true, Status: HallCallStatusAssigned, Assigned: "ev-1"},
 		},
 		{
-			// 既に呼び階に居る場合、addDestination(currentFloor) は即時開扉するため
+			// 既に呼び階に居る場合、その場で扉を開けて応じるため
 			// dispatch 直後に served までもっていく必要がある。
 			name:  "already at floor -> served immediately",
 			seed:  []elevSpec{{"ev-1", 5}},
@@ -251,7 +252,7 @@ func TestBank_PressCarButton(t *testing.T) {
 				}
 				return
 			}
-			if !ev.HasDestination(NewFloor(c.dest)) {
+			if !slices.ContainsFunc(ev.CarCalls(), NewFloor(c.dest).Equals) {
 				t.Errorf("schedule should contain %d", c.dest)
 			}
 		})
@@ -395,7 +396,7 @@ func TestBank_PatchElevator_StoppedDoesNotMove(t *testing.T) {
 		t.Fatalf("PatchElevator: %v", err)
 	}
 	ev, _ := bank.Elevator("ev-1")
-	ev.stopSchedule.Add(NewFloor(5))
+	ev.carCalls.add(NewFloor(5))
 	bank.AdvanceOneTick()
 	if got := ev.CurrentFloor().Value(); got != 1 {
 		t.Errorf("stopped elevator moved: %d", got)
@@ -796,16 +797,17 @@ func TestBank_AdvanceOneTick_ReassignsCallWhenAssigneeStops(t *testing.T) {
 	bank.AdvanceOneTick()
 
 	type state struct {
-		Status        HallCallStatus
-		Assignee      string
-		Ev2HasDestTo5 bool
+		Status   HallCallStatus
+		Assignee string
+		Ev2Floor int
 	}
 	ev2, _ := bank.Elevator("ev-2")
-	got := state{Status: call.Status(), Ev2HasDestTo5: ev2.HasDestination(NewFloor(5))}
+	// 振り直した tick のうちに新しい担当が動き出す（10F → 9F）。
+	got := state{Status: call.Status(), Ev2Floor: ev2.CurrentFloor().Value()}
 	if eid := call.AssignedElevatorID(); eid != nil {
 		got.Assignee = string(*eid)
 	}
-	want := state{Status: HallCallStatusAssigned, Assignee: "ev-2", Ev2HasDestTo5: true}
+	want := state{Status: HallCallStatusAssigned, Assignee: "ev-2", Ev2Floor: 9}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("reassignment mismatch (-want +got):\n%s", diff)
 	}

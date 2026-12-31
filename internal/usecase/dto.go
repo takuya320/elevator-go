@@ -153,7 +153,7 @@ func toVisibleElevatorSnapshot(v elevator.VisibleElevator) VisibleElevatorSnapsh
 }
 
 func toElevatorSnapshot(e *elevator.Elevator, bank *elevator.ElevatorBank) ElevatorSnapshot {
-	dests := e.Destinations()
+	dests := e.CarCalls()
 	floors := make([]int, len(dests))
 	for i, f := range dests {
 		floors[i] = f.Value()
