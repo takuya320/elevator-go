@@ -79,9 +79,9 @@ func TestStopSchedule_NextFloor(t *testing.T) {
 	}{
 		// behavior.md §2 examples
 		{"up: nearest above", 3, DirectionUp, []int{2, 5, 7}, true, 5},
-		{"up: reverse to lowest after passing all", 8, DirectionUp, []int{2, 5, 7}, true, 2},
+		{"up: reverse to nearest below after passing all", 8, DirectionUp, []int{2, 5, 7}, true, 7},
 		{"down: nearest below", 8, DirectionDown, []int{3, 6, 10}, true, 6},
-		{"down: reverse to highest", 1, DirectionDown, []int{3, 6, 10}, true, 10},
+		{"down: reverse to nearest above", 1, DirectionDown, []int{3, 6, 10}, true, 3},
 		{"idle: closest wins (7 over 2 from 5)", 5, DirectionIdle, []int{2, 7}, true, 7},
 		{"idle: tie broken by going up", 5, DirectionIdle, []int{3, 7}, true, 7},
 		{"empty schedule -> ok=false", 5, DirectionUp, nil, false, 0},

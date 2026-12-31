@@ -47,9 +47,13 @@ func (s StopSchedule) Floors() []Floor {
 }
 
 // SCAN ライク:
-//   - up:   現在階より上で最も近い停止階。なければ最下階に折り返す。
-//   - down: 現在階より下で最も近い停止階。なければ最上階に折り返す。
+//   - up:   現在階より上で最も近い停止階。なければ反転して下で最も近い停止階。
+//   - down: 現在階より下で最も近い停止階。なければ反転して上で最も近い停止階。
 //   - idle: 距離最小。同距離は上方を優先（決定論のため）。
+//
+// 反転先を「反対側の端」にしてはならない。Elevator は目的階に着いたときしか停止
+// 判定をしないので、端を返すと途中の停止予定階を扉を開けずに通過し、端まで行って
+// から戻ることになる。
 func (s StopSchedule) NextFloor(current Floor, dir Direction) (Floor, bool) {
 	if s.IsEmpty() {
 		return Floor{}, false
@@ -64,14 +68,14 @@ func (s StopSchedule) NextFloor(current Floor, dir Direction) (Floor, bool) {
 				return f, true
 			}
 		}
-		return floors[0], true
+		return floors[len(floors)-1], true
 	case DirectionDown:
 		for i := len(floors) - 1; i >= 0; i-- {
 			if floors[i].Value() < cur {
 				return floors[i], true
 			}
 		}
-		return floors[len(floors)-1], true
+		return floors[0], true
 	default:
 		best := floors[0]
 		bestDist := best.Distance(current)
