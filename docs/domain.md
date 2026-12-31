@@ -715,7 +715,7 @@ type DomainEvent interface{ EventName() string }
 
 type HallCallRequested struct{ CallID HallCallID; Floor Floor; Direction Direction; ElevatorID ElevatorID } // hall_call.requested
 type HallCallServed    struct{ CallID HallCallID; Floor Floor; ElevatorID ElevatorID }                      // hall_call.served
-type HallCallCanceled  struct{ CallID HallCallID }                                                          // hall_call.canceled
+type HallCallCanceled  struct{ CallID HallCallID; Floor Floor; Direction Direction }                        // hall_call.canceled
 type HallCallReassigned struct{ CallID HallCallID; Floor Floor; Direction Direction; ElevatorID ElevatorID } // hall_call.reassigned
 type CarCallRequested  struct{ ElevatorID ElevatorID; Floor Floor }                                         // car_call.requested
 type ElevatorArrived   struct{ ElevatorID ElevatorID; Floor Floor }                                         // elevator.arrived

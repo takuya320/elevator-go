@@ -419,6 +419,9 @@ UI のイベントログから欠ける）。
 付いていれば新しい割当先、省略されていれば引き受けられる号機が無く `waiting` に
 戻ったことを意味する。
 
+`hall_call.canceled` は `callId` に加えて `floor` と `direction` を持つ。取り消された
+呼びは `hallCalls`（active のみ）から消えているので、どの階の呼びだったかはイベントから読む。
+
 ### 8.2 POST `/simulation/reset`
 
 全状態を破棄し、与えた設定で初期化。

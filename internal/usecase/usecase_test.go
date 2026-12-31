@@ -467,3 +467,36 @@ func TestAdvanceTick_ExposesActiveHallCallsIncludingWaiting(t *testing.T) {
 		}
 	}
 }
+
+// 取消イベントは階と方向を運ぶ（UI が「どの階の呼びか」を一覧に頼らず表示できる）。
+func TestCancelHallCall_EventCarriesFloorAndDirection(t *testing.T) {
+	f := setupDefault(t)
+	out, err := NewPressHallButton(f.repo, f.locker, f.clock, f.idGen).
+		Execute(f.ctx, PressHallButtonInput{Floor: 5, Direction: "up"})
+	if err != nil {
+		t.Fatalf("PressHallButton: %v", err)
+	}
+	if err := NewCancelHallCall(f.repo, f.locker).Execute(f.ctx, CancelHallCallInput{CallID: out.Call.ID}); err != nil {
+		t.Fatalf("CancelHallCall: %v", err)
+	}
+	tick, err := NewAdvanceTick(f.repo, f.simClk, f.locker, f.clock).Execute(f.ctx)
+	if err != nil {
+		t.Fatalf("AdvanceTick: %v", err)
+	}
+
+	type canceled struct {
+		CallID    string
+		Floor     int
+		Direction string
+	}
+	var got []canceled
+	for _, e := range tick.Events {
+		if e.Type == "hall_call.canceled" {
+			got = append(got, canceled{CallID: *e.CallID, Floor: *e.Floor, Direction: *e.Direction})
+		}
+	}
+	want := []canceled{{CallID: out.Call.ID, Floor: 5, Direction: "up"}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("canceled events mismatch (-want +got):\n%s", diff)
+	}
+}
