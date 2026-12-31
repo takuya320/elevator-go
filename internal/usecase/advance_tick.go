@@ -39,6 +39,12 @@ func (u *AdvanceTick) Execute(ctx context.Context) (*AdvanceTickOutput, error) {
 		return nil, err
 	}
 	bank.AdvanceOneTick()
+	// drain は集約を書き換える（イベントバッファを空にする）ので Save の前に済ませる。
+	// 後に回すと、Find がコピーを返す永続化実装では「配信済みのイベントが残った状態」が
+	// 保存され、次の tick で同じイベントをもう一度配ることになる。
+	//
+	// drain の対象は tick 中のイベントだけでなく、前回 drain 以降の mutation 由来も含む。
+	domainEvents := bank.DrainEvents()
 	if err := u.repo.Save(ctx, bank); err != nil {
 		return nil, err
 	}
@@ -50,9 +56,7 @@ func (u *AdvanceTick) Execute(ctx context.Context) (*AdvanceTickOutput, error) {
 		return nil, fmt.Errorf("read simulation clock: %w", err)
 	}
 
-	// drain の対象は tick 中のイベントだけでなく、前回 drain 以降の mutation 由来も含む。
 	// すべて同じ tick の wall clock 時刻でタイムスタンプする。
-	domainEvents := bank.DrainEvents()
 	now := u.clock.Now()
 
 	out := &AdvanceTickOutput{
