@@ -206,12 +206,12 @@ active な HallCall のうち、割当先が応答できないものについて
 | API 手動 (`POST /simulation/tick`) | ✅   | テスト・デバッグ容易                  |
 | 一定間隔の自動進行         | ✅   | `TICK_INTERVAL_MS`（既定 1000ms）。auto-ticker が tick → SSE `/events` へ配信 |
 
-ドメインイベントは tick 時に drain され、その tick を進めた経路にのみ載る。
-auto-ticker の tick は SSE に配信されるが、**手動 `POST /simulation/tick` の
-イベントはその HTTP レスポンスにのみ含まれ、SSE には流れない**（drain 済みのため
-次の auto tick にも現れない）。UI の Activity ログは SSE 経由のイベントだけを
-蓄積するので、auto-ticker 稼働中に手動 tick を叩くとその分のイベントは UI に
-表示されない。デバッグ用途の割り切りであり、仕様。
+ドメインイベントは tick 時に drain される（破壊的なので、次の tick には現れない）。
+auto-ticker の tick も手動 `POST /simulation/tick` も同じ `TickRunner` を通り、
+tick の結果を SSE `/events` に配信する。手動 tick のイベントは HTTP レスポンスと
+SSE の両方に載るので、UI のイベントログにも表示される。`TickRunner` が
+「tick を進める → 配信する」を直列化しているため、両者が同時に走っても
+SSE 上の tick の順序は入れ替わらない。
 
 ---
 

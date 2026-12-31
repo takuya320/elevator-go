@@ -715,7 +715,7 @@ type ElevatorStateChanged struct{ ElevatorID ElevatorID; From, To OperationState
 （`PressHallButton` が受付と同時に割当まで進める設計のため）。`HallCallReassigned` の
 `ElevatorID` が空文字なら「引き受けられる号機が無く waiting に戻った」ことを表す
 （API では `elevatorId` フィールドごと省略される）。drain は破壊的で、
-手動 tick のイベントはその HTTP レスポンスにのみ現れる（`docs/behavior.md` §4.3）。
+イベントはその tick の HTTP レスポンスと SSE にだけ現れる（`docs/behavior.md` §4.3）。
 
 ---
 
