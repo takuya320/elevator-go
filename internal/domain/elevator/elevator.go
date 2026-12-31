@@ -74,6 +74,12 @@ func (e *Elevator) closeDoor() {
 
 func (e *Elevator) HoldOpen() bool { return e.holdOpen }
 
+// 「開」保持中は閉が押されるまで動かないので、他階の呼びには応答できない。
+// 保持している階そのものの呼びは、扉が開いているのでその場で応答できる。
+func (e *Elevator) isHeldAwayFrom(f Floor) bool {
+	return e.holdOpen && !e.currentFloor.Equals(f)
+}
+
 // 到着または同階指定で扉を開けるときの共通処理。dwell を doorDwellTicks に
 // リセットすることで「開いた次の tick で即閉扉」を防ぐ。
 func (e *Elevator) openDoorOnArrival() {

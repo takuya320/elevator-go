@@ -906,3 +906,114 @@ func reassignedEvents(events []DomainEvent) []HallCallReassigned {
 	}
 	return out
 }
+
+func assigneeOf(c *HallCall) string {
+	if eid := c.AssignedElevatorID(); eid != nil {
+		return string(*eid)
+	}
+	return ""
+}
+
+func TestBank_PressHallButton_SkipsElevatorHeldOpenAtAnotherFloor(t *testing.T) {
+	// ev-1 のほうが近いが「開」保持中で動けない。動ける ev-2 に回す。
+	bank := mkBank(t, 1, 10, elevSpec{"ev-1", 1}, elevSpec{"ev-2", 10})
+	if _, err := bank.OpenDoor("ev-1"); err != nil {
+		t.Fatalf("OpenDoor: %v", err)
+	}
+	cid, clock := 0, 0
+	call, _, err := bank.PressHallButton(nextHallCallID(&cid), NewFloor(3), DirectionUp, fixedClock(&clock))
+	if err != nil {
+		t.Fatalf("PressHallButton: %v", err)
+	}
+	if diff := cmp.Diff("ev-2", assigneeOf(call)); diff != "" {
+		t.Errorf("assignee mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestBank_PressHallButton_HeldOpenElevatorServesItsOwnFloor(t *testing.T) {
+	bank := mkBank(t, 1, 10, elevSpec{"ev-1", 1}, elevSpec{"ev-2", 10})
+	if _, err := bank.OpenDoor("ev-1"); err != nil {
+		t.Fatalf("OpenDoor: %v", err)
+	}
+	cid, clock := 0, 0
+	call, _, err := bank.PressHallButton(nextHallCallID(&cid), NewFloor(1), DirectionUp, fixedClock(&clock))
+	if err != nil {
+		t.Fatalf("PressHallButton: %v", err)
+	}
+	type state struct {
+		Status   HallCallStatus
+		Assignee string
+	}
+	want := state{Status: HallCallStatusServed, Assignee: "ev-1"}
+	if diff := cmp.Diff(want, state{call.Status(), assigneeOf(call)}); diff != "" {
+		t.Errorf("mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestBank_AdvanceOneTick_ReassignsCallWhenAssigneeIsHeldOpen(t *testing.T) {
+	bank := mkBank(t, 1, 10, elevSpec{"ev-1", 1}, elevSpec{"ev-2", 10})
+	cid, clock := 0, 0
+	call, _, err := bank.PressHallButton(nextHallCallID(&cid), NewFloor(5), DirectionUp, fixedClock(&clock))
+	if err != nil {
+		t.Fatalf("PressHallButton: %v", err)
+	}
+	if got := assigneeOf(call); got != "ev-1" {
+		t.Fatalf("initial assignee = %s want ev-1", got)
+	}
+	if _, err := bank.OpenDoor("ev-1"); err != nil {
+		t.Fatalf("OpenDoor: %v", err)
+	}
+	bank.DrainEvents()
+	bank.AdvanceOneTick()
+
+	if diff := cmp.Diff("ev-2", assigneeOf(call)); diff != "" {
+		t.Errorf("assignee mismatch (-want +got):\n%s", diff)
+	}
+	var reassigned []HallCallReassigned
+	for _, e := range bank.DrainEvents() {
+		if r, ok := e.(HallCallReassigned); ok {
+			reassigned = append(reassigned, r)
+		}
+	}
+	want := []HallCallReassigned{{CallID: call.ID(), Floor: NewFloor(5), Direction: DirectionUp, ElevatorID: "ev-2"}}
+	if diff := cmp.Diff(want, reassigned, cmp.AllowUnexported(Floor{})); diff != "" {
+		t.Errorf("events mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestBank_SingleElevatorHeldOpen_KeepsCallUntilDoorCloses(t *testing.T) {
+	// 動ける号機が他に無いなら受付を拒否せず、閉が押されるのを待つ。
+	// 待っている間に waiting へ落としたり reassigned を連打したりしない。
+	bank := mkBank(t, 1, 10, elevSpec{"ev-1", 1})
+	if _, err := bank.OpenDoor("ev-1"); err != nil {
+		t.Fatalf("OpenDoor: %v", err)
+	}
+	cid, clock := 0, 0
+	call, _, err := bank.PressHallButton(nextHallCallID(&cid), NewFloor(3), DirectionUp, fixedClock(&clock))
+	if err != nil {
+		t.Fatalf("PressHallButton: %v", err)
+	}
+	bank.DrainEvents()
+	for range 5 {
+		bank.AdvanceOneTick()
+	}
+	type state struct {
+		Status   HallCallStatus
+		Assignee string
+		Events   int
+	}
+	want := state{Status: HallCallStatusAssigned, Assignee: "ev-1", Events: 0}
+	if diff := cmp.Diff(want, state{call.Status(), assigneeOf(call), len(bank.DrainEvents())}); diff != "" {
+		t.Errorf("while held mismatch (-want +got):\n%s", diff)
+	}
+
+	if _, err := bank.CloseDoor("ev-1"); err != nil {
+		t.Fatalf("CloseDoor: %v", err)
+	}
+	for range 3 {
+		bank.AdvanceOneTick()
+	}
+	if diff := cmp.Diff(HallCallStatusServed, call.Status()); diff != "" {
+		t.Errorf("after close mismatch (-want +got):\n%s", diff)
+	}
+}

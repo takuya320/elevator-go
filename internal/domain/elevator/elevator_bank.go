@@ -159,9 +159,15 @@ func (b *ElevatorBank) PressHallButton(
 // 候補が空になった場合は ErrNoAvailableElevator を policy が返す（1 号機運用で
 // 同時押しした場合の 2 回目は 409 になるが、扉が閉じれば direction が idle に
 // 戻り再度受け入れ可能になる）。
+//
+// 「開」保持で他階に留まっている号機は後回しにする。閉が押されるまで動かないので、
+// 動ける号機が他に居るのにそちらへ割り当てると呼びが応答されないまま張り付く。
+// 動ける号機が 1 台も無いときだけ候補に戻す（受付を 409 にせず、閉を待たせる）。
 func (b *ElevatorBank) dispatchCandidates(floor Floor, direction Direction) []*Elevator {
 	all := b.sortedElevators()
 	out := make([]*Elevator, 0, len(all))
+	var held []*Elevator
+	canRespondNow := false
 	for _, e := range all {
 		if b.hasOppositeAssignment(e.ID(), floor, direction) {
 			continue
@@ -169,7 +175,17 @@ func (b *ElevatorBank) dispatchCandidates(floor Floor, direction Direction) []*E
 		if e.IsAtFloorWithDoorOpen(floor) && !canServe(e.Direction(), direction) {
 			continue
 		}
+		if e.isHeldAwayFrom(floor) {
+			held = append(held, e)
+			continue
+		}
+		if e.IsRunning() {
+			canRespondNow = true
+		}
 		out = append(out, e)
+	}
+	if !canRespondNow {
+		out = append(out, held...)
 	}
 	return out
 }
@@ -338,17 +354,18 @@ func (b *ElevatorBank) AdvanceOneTick() {
 	}
 }
 
-// 割当先が非 running になった呼びを他号機へ振り直す。実機の群管理は号機が休止すると
-// 抱えていた呼びを他号機へ再配車するため、停止した号機に呼びが張り付いて永久に
-// 応答されない状態を避ける。受け入れられる号機が無い間は waiting で保持し、
-// 次 tick 以降に再試行する（呼び自体は消さない = ホールボタンは点灯し続ける）。
+// 割当先が応答できなくなった呼び（非 running、または「開」保持で他階に留まっている）を
+// 他号機へ振り直す。実機の群管理は号機が休止すると抱えていた呼びを他号機へ再配車する
+// ため、動かない号機に呼びが張り付いて永久に応答されない状態を避ける。受け入れられる
+// 号機が無い間は waiting で保持し、次 tick 以降に再試行する（呼び自体は消さない =
+// ホールボタンは点灯し続ける）。
 //
 // 停止した号機の stopSchedule からは対象階を消さない。schedule は car call と
 // hall call の由来を区別しないため、消すと同階の car call まで落ちてしまう。
 // 結果として復帰後に 1 回だけ余分に停止するが、乗客を取りこぼすより安全側。
 func (b *ElevatorBank) reassignHallCalls() {
 	for _, c := range b.HallCalls() {
-		if !c.IsActive() || b.assigneeIsRunning(c) {
+		if !c.IsActive() || b.assigneeCanRespond(c) {
 			continue
 		}
 		candidate, err := b.policy.SelectElevator(c, b.dispatchCandidates(c.Floor(), c.Direction()))
@@ -358,6 +375,11 @@ func (b *ElevatorBank) reassignHallCalls() {
 			if c.unassign() {
 				b.emit(HallCallReassigned{CallID: c.ID(), Floor: c.Floor(), Direction: c.Direction()})
 			}
+			continue
+		}
+		if cur := c.AssignedElevatorID(); cur != nil && *cur == candidate.ID() {
+			// 動ける号機が他に無く、保持中の現担当がそのまま選ばれた。割当は変わらない
+			// ので何もしない（毎 tick の reassigned イベント連打を避ける）。
 			continue
 		}
 		if err := c.assignTo(candidate.ID()); err != nil {
@@ -377,13 +399,13 @@ func (b *ElevatorBank) reassignHallCalls() {
 	}
 }
 
-func (b *ElevatorBank) assigneeIsRunning(c *HallCall) bool {
+func (b *ElevatorBank) assigneeCanRespond(c *HallCall) bool {
 	eid := c.AssignedElevatorID()
 	if eid == nil {
 		return false
 	}
 	e, ok := b.elevators[*eid]
-	return ok && e.IsRunning()
+	return ok && e.IsRunning() && !e.isHeldAwayFrom(c.Floor())
 }
 
 func (b *ElevatorBank) VisibleElevatorsFrom(viewer Floor) ([]VisibleElevator, error) {

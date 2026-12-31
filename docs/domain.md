@@ -531,7 +531,8 @@ type ElevatorBank struct {
 
 ```text
 1. reassignHallCalls()
-   割当先が非 running な active HallCall を振り直す。候補が無ければ waiting に戻して保持
+   割当先が応答できない（非 running / 「開」保持で他階に留まる）active HallCall を振り直す。
+   候補が無ければ waiting に戻して保持
 2. すべての Elevator に advanceOneTick を委譲
 3. assigned な HallCall について「割当エレベーターが該当階で開扉」なら markServed
 ```
