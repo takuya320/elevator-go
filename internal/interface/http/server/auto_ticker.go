@@ -19,11 +19,16 @@ func NewAutoTicker(interval time.Duration, runner *TickRunner) *AutoTicker {
 func (t *AutoTicker) Run(ctx context.Context) {
 	tk := time.NewTicker(t.interval)
 	defer tk.Stop()
+	t.run(ctx, tk.C)
+}
+
+// 時刻源を引数で受ける。テストが実時間を待たずに tick を 1 つずつ送り込めるようにするため。
+func (t *AutoTicker) run(ctx context.Context, ticks <-chan time.Time) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tk.C:
+		case <-ticks:
 			if _, err := t.runner.Run(ctx); err != nil {
 				slog.Error("auto tick failed", "err", err)
 			}
