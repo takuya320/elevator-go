@@ -24,8 +24,8 @@ auto-tick の goroutine が裏で回っていて、既定で 1 秒ごとに状�
 | ------------------------- | ---------- | ---------------------------------------------------------- |
 | `ADDR`                    | `:8080`    | リッスンアドレス                                           |
 | `TICK_INTERVAL_MS`        | `1000`     | auto-tick の間隔                                           |
-| `FLOOR_MIN` / `FLOOR_MAX` | `1` / `10` | 階数範囲（地下は負値）                                     |
-| `ELEVATOR_COUNT`          | `2`        | 号機台数                                                   |
+| `FLOOR_MIN` / `FLOOR_MAX` | `1` / `10` | 階数範囲（地下は負値）。最大 200 階                        |
+| `ELEVATOR_COUNT`          | `2`        | 号機台数。最大 16 台                                       |
 | `LOG_FORMAT`              | `text`     | `json` で構造化ログ                                        |
 | `LOG_DEBUG`               | unset      | セットすると DEBUG レベル                                  |
 | `CORS_ALLOWED_ORIGINS`    | unset      | 許可 Origin のカンマ区切り（`*` で全許可、空なら CORS 無効） |

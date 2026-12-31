@@ -20,6 +20,7 @@ func NewRouter(handler oapi.ServerInterface, sse http.Handler, corsOrigins []str
 	r.Use(RequestLogger(slog.Default()))
 	r.Use(middleware.Recoverer)
 	r.Use(CORS(corsOrigins))
+	r.Use(LimitBody(maxRequestBodyBytes))
 
 	specHandler, err := SpecHandler()
 	if err != nil {

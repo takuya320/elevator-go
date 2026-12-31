@@ -83,6 +83,9 @@ func main() {
 	srv := &http.Server{
 		Addr:    addr,
 		Handler: router,
+		// ヘッダを送り切らない接続に goroutine を握られ続けないようにする。
+		// Read/WriteTimeout は SSE を切ってしまうので全体には掛けない。
+		ReadHeaderTimeout: 10 * time.Second,
 		// リクエストの Context を rootCtx の子にする。Shutdown は処理中の接続が終わるのを
 		// 待つだけで切断はしないので、こうしないと SSE（クライアントが切るまで終わらない）が
 		// 1 本でも開いていると毎回タイムアウトまで待たされる。

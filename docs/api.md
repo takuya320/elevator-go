@@ -31,13 +31,28 @@
 
 | HTTP | code                  | 発生条件                                       |
 |------|-----------------------|------------------------------------------|
-| 400  | `INVALID_REQUEST`     | JSON 不正、必須フィールド欠落                          |
+| 400  | `INVALID_REQUEST`     | JSON 不正、必須フィールド欠落、上限超過（下記）                |
 | 400  | `OUT_OF_RANGE`        | 階が `FloorRange` 外                          |
 | 400  | `INVALID_DIRECTION`   | 最上階で `up` / 最下階で `down` / 不正な向き            |
 | 404  | `ELEVATOR_NOT_FOUND`  | `elevatorId` 未存在                          |
 | 404  | `CALL_NOT_FOUND`      | `callId` 未存在                              |
 | 409  | `INVALID_STATE`       | 点検中エレベーターへの操作など状態的に不可な操作                   |
 | 500  | `INTERNAL`            | 想定外                                       |
+
+### 入力の上限
+
+状態の全量を tick ごとに全 SSE 購読者へ配信するため、規模に上限を置いている。
+超えたリクエストは `400 INVALID_REQUEST` で、既存の状態は変わらない。
+
+| 対象 | 上限 |
+|---|---|
+| 階数（`floorRange.max - min + 1`） | 200 |
+| 号機数（reset の `elevators` / `POST /elevators` の累計） | 16 |
+| 号機 ID の長さ | 64 バイト |
+| リクエスト body | 64 KiB |
+
+必須フィールド（`destinationFloor`、`initialFloor`、`floorRange.min` / `max` など）は
+省略も `null` も `400 INVALID_REQUEST`。0 として扱うことはしない。
 
 ---
 

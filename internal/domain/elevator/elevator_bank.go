@@ -66,6 +66,9 @@ func (b *ElevatorBank) AddElevator(id ElevatorID, initial Floor) (*Elevator, err
 	if _, exists := b.elevators[id]; exists {
 		return nil, fmt.Errorf("%w: %s", ErrElevatorAlreadyExists, id)
 	}
+	if len(b.elevators) >= MaxElevators {
+		return nil, fmt.Errorf("%w: limit %d", ErrTooManyElevators, MaxElevators)
+	}
 	e := NewElevator(id, initial)
 	b.elevators[id] = e
 	return e, nil

@@ -17,6 +17,8 @@ func TestNewBuildingSpec(t *testing.T) {
 		{name: "negative min ok", min: -2, max: 20},
 		{name: "min == max rejected", min: 5, max: 5, wantErr: ErrInvalidBuildingSpec},
 		{name: "min > max rejected", min: 10, max: 1, wantErr: ErrInvalidBuildingSpec},
+		{name: "exactly MaxFloors ok", min: 1, max: MaxFloors},
+		{name: "more than MaxFloors rejected", min: 0, max: MaxFloors, wantErr: ErrInvalidBuildingSpec},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

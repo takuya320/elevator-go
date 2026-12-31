@@ -25,6 +25,7 @@ var errorMapping = []struct {
 	{elevator.ErrInvalidOperationState, http.StatusBadRequest, oapi.INVALIDREQUEST},
 	{elevator.ErrInvalidHallCallStatus, http.StatusBadRequest, oapi.INVALIDREQUEST},
 	{elevator.ErrElevatorAlreadyExists, http.StatusBadRequest, oapi.INVALIDREQUEST},
+	{elevator.ErrTooManyElevators, http.StatusBadRequest, oapi.INVALIDREQUEST},
 	{elevator.ErrElevatorNotFound, http.StatusNotFound, oapi.ELEVATORNOTFOUND},
 	{elevator.ErrHallCallNotFound, http.StatusNotFound, oapi.CALLNOTFOUND},
 	{elevator.ErrElevatorNotRunning, http.StatusConflict, oapi.INVALIDSTATE},

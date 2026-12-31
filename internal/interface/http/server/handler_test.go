@@ -716,3 +716,76 @@ func TestHandler_AdvanceTick_BroadcastsToSubscribers(t *testing.T) {
 		t.Errorf("published events mismatch (-want +got):\n%s", diff)
 	}
 }
+
+func doRaw(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// 必須フィールドの欠落・上限超過はすべて 400 INVALID_REQUEST。
+// 欠落を 0 として受理すると、0 階を含む建物で黙って 0 階扱いになる。
+func TestHandler_RejectsMissingFieldsAndOversizedInput(t *testing.T) {
+	manyElevators := func(n int) string {
+		items := make([]string, n)
+		for i := range items {
+			items[i] = fmt.Sprintf(`{"id":"e%d","initialFloor":1}`, i)
+		}
+		return `{"elevators":[` + strings.Join(items, ",") + `]}`
+	}
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+	}{
+		{"car call without destinationFloor", http.MethodPost, "/elevators/ev-1/car-calls", `{}`},
+		{"car call with null destinationFloor", http.MethodPost, "/elevators/ev-1/car-calls", `{"destinationFloor":null}`},
+		{"create elevator without initialFloor", http.MethodPost, "/elevators", `{"id":"ev-9"}`},
+		{"create elevator without id", http.MethodPost, "/elevators", `{"initialFloor":1}`},
+		{"reset floorRange without max", http.MethodPost, "/simulation/reset", `{"floorRange":{"min":1}}`},
+		{"reset elevator without initialFloor", http.MethodPost, "/simulation/reset", `{"elevators":[{"id":"ev-1"}]}`},
+		{"reset with too many elevators", http.MethodPost, "/simulation/reset", manyElevators(17)},
+		{"reset with too many floors", http.MethodPost, "/simulation/reset", `{"floorRange":{"min":1,"max":201}}`},
+		{"body over size limit", http.MethodPost, "/elevators", `{"id":"` + strings.Repeat("x", 70<<10) + `","initialFloor":1}`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newRouter(t)
+			rec := doRaw(t, h, c.method, c.path, c.body)
+			type ck struct {
+				Status int
+				Code   string
+			}
+			want := ck{Status: http.StatusBadRequest, Code: "INVALID_REQUEST"}
+			got := ck{Status: rec.Code, Code: errorCode(t, rec)}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s\nbody=%s", diff, rec.Body.String())
+			}
+		})
+	}
+}
+
+// 拒否された reset は既存の状態を壊さない。
+func TestHandler_Reset_RejectedRequestKeepsState(t *testing.T) {
+	h := newRouter(t)
+	doRaw(t, h, http.MethodPost, "/simulation/reset", `{"floorRange":{"min":1,"max":201}}`)
+	rec := do(t, h, http.MethodGet, "/elevators", nil)
+	body := decode[oapi.ElevatorsResponse](t, rec)
+	if diff := cmp.Diff(len(usecase.DefaultElevators), len(body.Elevators)); diff != "" {
+		t.Errorf("elevator count mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestHandler_Reset_AcceptsEmptyAndWhitespaceBody(t *testing.T) {
+	for _, body := range []string{"", "  \n", "{}"} {
+		h := newRouter(t)
+		rec := doRaw(t, h, http.MethodPost, "/simulation/reset", body)
+		if diff := cmp.Diff(http.StatusOK, rec.Code); diff != "" {
+			t.Errorf("body %q: status mismatch (-want +got):\n%s", body, diff)
+		}
+	}
+}

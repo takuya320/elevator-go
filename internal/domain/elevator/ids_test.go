@@ -2,6 +2,7 @@ package elevator
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -16,6 +17,7 @@ func TestNewElevatorID(t *testing.T) {
 	}{
 		{name: "rejects empty", in: "", wantErr: ErrInvalidElevatorID},
 		{name: "accepts non-empty", in: "ev-1", want: "ev-1"},
+		{name: "rejects too long", in: strings.Repeat("x", 65), wantErr: ErrInvalidElevatorID},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

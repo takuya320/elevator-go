@@ -1060,3 +1060,19 @@ func TestBank_AdvanceOneTick_PrunesOldCompletedHallCalls(t *testing.T) {
 		t.Errorf("prune mismatch (-want +got):\n%s", diff)
 	}
 }
+
+func TestBank_AddElevator_RejectsBeyondMaxElevators(t *testing.T) {
+	bank := mkBank(t, 1, 10)
+	for i := range MaxElevators {
+		if _, err := bank.AddElevator(ElevatorID("ev-"+strconv.Itoa(i)), NewFloor(1)); err != nil {
+			t.Fatalf("AddElevator #%d: %v", i, err)
+		}
+	}
+	_, err := bank.AddElevator("one-too-many", NewFloor(1))
+	if !errors.Is(err, ErrTooManyElevators) {
+		t.Errorf("err = %v, want %v", err, ErrTooManyElevators)
+	}
+	if diff := cmp.Diff(MaxElevators, len(bank.Elevators())); diff != "" {
+		t.Errorf("elevator count mismatch (-want +got):\n%s", diff)
+	}
+}
