@@ -44,7 +44,7 @@ open   → closed    (dwell が尽きたら次 tick で自動閉扉)
 ```text
 waiting  → assigned  (DispatchPolicy で割当)
 assigned → served    (割当エレベーターが該当階で開扉)
-assigned → waiting   (割当先が非 running になり、代わりの号機も居ない。§3.4)
+assigned → waiting   (割当先が応答できなくなり、代わりの号機も居ない。§3.4)
 waiting  → canceled  (DELETE /hall-calls/{id})
 assigned → canceled  (同上)
 served   → (不変)
@@ -109,6 +109,11 @@ current=5, direction=idle, schedule={2, 7}
 2. その号機が **その階で扉開きかつ逆方向にコミット中**（idle 同階受け入れ後の
    `direction` が反対方向）→ 除外
 
+3. その号機が **「開」保持（hold-open）で他階に留まっている** → 後回し。閉が押される
+   まで動かないので、動ける（running かつ保持で足止めされていない）号機が他に居る
+   限り候補から外す。動ける号機が 1 台も無いときだけ候補に戻し、受付は拒否せず
+   閉を待たせる。保持している階そのものの呼びは、扉が開いているので普通に取る
+
 候補が空になったら policy は `ErrNoAvailableElevator` を返す（API 層で 409）。
 1 号機運用で同階の up/down を同時押しした場合の 2 回目はこれで弾かれる。
 扉が閉じれば `direction == idle` に戻るので（§1.1）、次 tick 以降に押し直せば取れる。
@@ -128,14 +133,18 @@ idle 号機が同階の hall call を受け、`addDestination(current)` が即�
 タイミングで、号機の `direction` を呼び方向に確定する。これがその後の §3.1 の
 2 番目のフィルタの判定材料になる。
 
-### 3.4 割当先が停止したときの再割当
+### 3.4 割当先が応答できなくなったときの再割当
 
 実機の群管理は号機が休止すると抱えていた呼びを他号機へ振り直す。同じ振る舞いを
-`AdvanceOneTick` の先頭（§4.1 の 1.）で行う。
+`AdvanceOneTick` の先頭（§4.1 の 1.）で行う。「応答できない」は次のいずれか:
+
+- 割当先が非 running（または未割当）
+- 割当先が「開」保持で他階に留まっている（閉が押されるまで動かない）
 
 ```text
-active な HallCall のうち、割当先が非 running（または未割当）のものについて:
+active な HallCall のうち、割当先が応答できないものについて:
   候補あり → assignTo(新号機) + addDestination、hall_call.reassigned を発行
+  候補が現担当のまま（動ける号機が他に無い保持中）→ 何もしない
   候補なし → assigned なら waiting に戻し、hall_call.reassigned（elevatorId なし）を発行
              既に waiting なら何もしない（毎 tick のイベント連打を避ける）
 ```
@@ -165,7 +174,7 @@ active な HallCall のうち、割当先が非 running（または未割当）�
 
 ```text
 1. ElevatorBank.reassignHallCalls()
-   - 割当先が非 running な active HallCall を振り直す（§3.4）
+   - 割当先が応答できない active HallCall を振り直す（§3.4）
    - 号機を動かす前に行うので、新しい割当先はこの tick から動き出す
 2. 各 Elevator について Elevator.advanceOneTick() を実行
    - operationState != running → no-op

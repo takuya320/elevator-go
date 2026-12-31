@@ -116,6 +116,9 @@
 - 引き受けられる号機がゼロ → `waiting` に戻るが呼びは残る（`HallCalls()` から消えない）
 - `waiting` のまま tick を重ねても状態は変わらない
 - 号機が `running` に復帰 → 次 tick で再び `assigned`
+- 割当先が「開」保持で他階に留まり、動ける他号機が居る → 次 tick でその号機に振り直す
+- 「開」保持中の号機しか居ない → 新規呼びは拒否せず受理、`assigned` のまま保持し、閉で応答
+- 「開」保持中の号機が居る階の呼び → その号機が即時 `served`
 - イベント: 再割当時は `HallCallReassigned{ElevatorID: 新号機}`、割当解除時は `ElevatorID` 空。
   `waiting` 滞留中は毎 tick 発行しない
 
