@@ -11,7 +11,7 @@ import (
 type HandlerDeps struct {
 	PressHallButton     *usecase.PressHallButton
 	PressCarButton      *usecase.PressCarButton
-	AdvanceTick         *usecase.AdvanceTick
+	Tick                *TickRunner
 	GetVisibleElevators *usecase.GetVisibleElevators
 	ResetSimulation     *usecase.ResetSimulation
 	PatchElevator       *usecase.PatchElevator
@@ -94,12 +94,12 @@ func (h *Handler) PressCarButton(w http.ResponseWriter, r *http.Request, elevato
 }
 
 func (h *Handler) AdvanceTick(w http.ResponseWriter, r *http.Request) {
-	out, err := h.deps.AdvanceTick.Execute(r.Context())
+	resp, err := h.deps.Tick.Run(r.Context())
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, tickResponseToOAPI(out.Tick, out.Elevators, out.HallCalls, out.Events))
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *Handler) ListElevators(w http.ResponseWriter, r *http.Request) {

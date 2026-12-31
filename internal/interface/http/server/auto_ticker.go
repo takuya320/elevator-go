@@ -2,21 +2,17 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"time"
-
-	"elevator-go/internal/usecase"
 )
 
 type AutoTicker struct {
-	interval    time.Duration
-	advance     *usecase.AdvanceTick
-	broadcaster *Broadcaster
+	interval time.Duration
+	runner   *TickRunner
 }
 
-func NewAutoTicker(interval time.Duration, advance *usecase.AdvanceTick, b *Broadcaster) *AutoTicker {
-	return &AutoTicker{interval: interval, advance: advance, broadcaster: b}
+func NewAutoTicker(interval time.Duration, runner *TickRunner) *AutoTicker {
+	return &AutoTicker{interval: interval, runner: runner}
 }
 
 // ctx が Done になるまで間隔ごとに tick を進めて全クライアントへ配信する。
@@ -28,17 +24,9 @@ func (t *AutoTicker) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tk.C:
-			out, err := t.advance.Execute(ctx)
-			if err != nil {
+			if _, err := t.runner.Run(ctx); err != nil {
 				slog.Error("auto tick failed", "err", err)
-				continue
 			}
-			payload, err := json.Marshal(tickResponseToOAPI(out.Tick, out.Elevators, out.HallCalls, out.Events))
-			if err != nil {
-				slog.Error("auto tick marshal failed", "err", err)
-				continue
-			}
-			t.broadcaster.Publish(payload)
 		}
 	}
 }

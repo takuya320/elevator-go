@@ -36,6 +36,12 @@ func (f *fakeID) NewID() string {
 // usecase 層と同じ部品を使うため Handler が usecase の動作を正しく取りまとめているかを検証できる。
 func newRouter(t *testing.T) http.Handler {
 	t.Helper()
+	router, _ := newRouterWithBroadcaster(t)
+	return router
+}
+
+func newRouterWithBroadcaster(t *testing.T) (http.Handler, *server.Broadcaster) {
+	t.Helper()
 	repo := memory.NewElevatorBankRepository()
 	simClk := memory.NewSimulationClock()
 	locker := syncpkg.NewMutexLocker()
@@ -45,10 +51,12 @@ func newRouter(t *testing.T) http.Handler {
 	advance := usecase.NewAdvanceTick(repo, simClk, locker, clock)
 	getState := usecase.NewGetState(repo, simClk, locker)
 
+	bc := server.NewBroadcaster()
+
 	deps := server.HandlerDeps{
 		PressHallButton:     usecase.NewPressHallButton(repo, locker, clock, idGen),
 		PressCarButton:      usecase.NewPressCarButton(repo, locker),
-		AdvanceTick:         advance,
+		Tick:                server.NewTickRunner(advance, bc),
 		GetVisibleElevators: usecase.NewGetVisibleElevators(repo, locker),
 		ResetSimulation:     usecase.NewResetSimulation(repo, simClk, locker, usecase.DefaultFloorRange, usecase.DefaultElevators),
 		PatchElevator:       usecase.NewPatchElevator(repo, locker),
@@ -66,14 +74,13 @@ func newRouter(t *testing.T) http.Handler {
 		t.Fatalf("seed reset: %v", err)
 	}
 
-	bc := server.NewBroadcaster()
 	sse := server.NewSSEHandler(bc, getState)
 
 	router, err := server.NewRouter(server.NewHandler(deps), sse, nil)
 	if err != nil {
 		t.Fatalf("NewRouter: %v", err)
 	}
-	return router
+	return router, bc
 }
 
 // Issue a request through the router; body is JSON-marshaled if non-nil.
@@ -673,5 +680,39 @@ func TestHandler_ListFloorHallCalls(t *testing.T) {
 	}
 	if got := errorCode(t, oor); got != "OUT_OF_RANGE" {
 		t.Errorf("code = %s want OUT_OF_RANGE", got)
+	}
+}
+
+// 手動 tick が溜まっていたイベントを SSE 購読者にも配ること。
+// 配らないと UI のイベントログから消える（イベントは一度しか drain されない）。
+func TestHandler_AdvanceTick_BroadcastsToSubscribers(t *testing.T) {
+	h, bc := newRouterWithBroadcaster(t)
+	id, ch := bc.Subscribe()
+	defer bc.Unsubscribe(id)
+
+	do(t, h, http.MethodPost, "/floors/5/hall-calls", map[string]string{"direction": "up"})
+	rec := do(t, h, http.MethodPost, "/simulation/tick", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+
+	var published oapi.SimulationTickResponse
+	select {
+	case payload := <-ch:
+		if err := json.Unmarshal(payload, &published); err != nil {
+			t.Fatalf("unmarshal published payload: %v", err)
+		}
+	default:
+		t.Fatal("manual tick did not publish to subscribers")
+	}
+	if diff := cmp.Diff(decode[oapi.SimulationTickResponse](t, rec), published); diff != "" {
+		t.Errorf("published payload differs from HTTP response (-http +sse):\n%s", diff)
+	}
+	types := []string{}
+	for _, e := range published.Events {
+		types = append(types, string(e.Type))
+	}
+	if diff := cmp.Diff([]string{"hall_call.requested"}, types); diff != "" {
+		t.Errorf("published events mismatch (-want +got):\n%s", diff)
 	}
 }
