@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"elevator-go/internal/domain/elevator"
-	"elevator-go/internal/infrastructure/persistence/memory"
 	"elevator-go/internal/interface/http/oapi"
 )
 
@@ -32,7 +31,7 @@ var errorMapping = []struct {
 	{elevator.ErrNoAvailableElevator, http.StatusConflict, oapi.INVALIDSTATE},
 	{elevator.ErrInvalidElevatorID, http.StatusBadRequest, oapi.INVALIDREQUEST},
 	{elevator.ErrInvalidBuildingSpec, http.StatusBadRequest, oapi.INVALIDREQUEST},
-	{memory.ErrNotInitialized, http.StatusConflict, oapi.INVALIDSTATE},
+	{elevator.ErrBankNotInitialized, http.StatusConflict, oapi.INVALIDSTATE},
 }
 
 // 未知エラーは 500 INTERNAL に潰しつつログには残す。

@@ -175,9 +175,9 @@ classDiagram
             -int doorDwell
             -Floor homeFloor
             -bool autoReturnEnabled
-            +AddDestination(Floor)
-            +AdvanceOneTick()
-            +OpenDoor() / CloseDoor()
+            +addDestination(Floor)
+            +advanceOneTick()
+            +openDoor() / closeDoor()
         }
         class HallCall {
             <<Entity>>
@@ -186,8 +186,8 @@ classDiagram
             -Direction direction
             -HallCallStatus status
             -ElevatorID? assignedElevatorID
-            +AssignTo(ElevatorID)
-            +MarkServed() / Cancel()
+            +assignTo(ElevatorID)
+            +markServed() / cancel()
         }
     }
 
@@ -450,11 +450,14 @@ type Elevator struct {
 
 ### 責務（自分自身の状態遷移のみ）
 
-- `AddDestination(Floor)` — 行き先追加（同階なら即時開扉、`running` 以外なら拒否）
-- `AdvanceOneTick()` — 1 tick 分の状態遷移（dwell 消費 → 自動閉扉 → 自動帰還の積み直し → 1 階移動 → 到着なら開扉）
-- `OpenDoor()` / `CloseDoor()` — 「開」「閉」ボタン。dwell を 0 に戻して hold-open を切り替える
-- `SetOperationState()` — 管理操作。schedule と direction は保持する
+- `addDestination(Floor)` — 行き先追加（同階なら即時開扉、`running` 以外なら拒否）
+- `advanceOneTick()` — 1 tick 分の状態遷移（dwell 消費 → 自動閉扉 → 自動帰還の積み直し → 1 階移動 → 到着なら開扉）
+- `openDoor()` / `closeDoor()` — 「開」「閉」ボタン。dwell を 0 に戻して hold-open を切り替える
 - 方向再計算、到着時の開扉は内部メソッド
+
+状態を変えるメソッドはすべて非公開。集約外（usecase など）から `ElevatorBank` を経由せずに
+号機や呼びを書き換えると、割当・イベント発行などの集約不変条件を迂回できてしまうため、
+コンパイル時に塞いでいる。`HallCall` の遷移メソッドも同様。
 
 `doorDwell` と `holdOpen` は別概念。前者は到着後に自動で閉まるまでの猶予（tick 数）、
 後者は「閉」が押されるまで無期限に開けておく意思表示。
@@ -487,9 +490,9 @@ type HallCall struct {
 
 ### ふるまい
 
-- `AssignTo(ElevatorID)` — `assigned` に遷移
-- `MarkServed()` — `served` に遷移
-- `Cancel()` — `served` 以外なら `canceled`（`served` は不変）
+- `assignTo(ElevatorID)` — `assigned` に遷移
+- `markServed()` — `served` に遷移
+- `cancel()` — `served` 以外なら `canceled`（`served` は不変）
 
 ---
 
@@ -520,7 +523,7 @@ type ElevatorBank struct {
 2. 同じ (floor, direction) で active な呼びがあれば既存を返す（冪等）
 3. 新規 HallCall を作成
 4. DispatchPolicy.SelectElevator で割当先を決定
-5. HallCall.AssignTo + Elevator.AddDestination
+5. HallCall.assignTo + Elevator.addDestination
 6. hallCalls に登録
 ```
 
@@ -529,8 +532,8 @@ type ElevatorBank struct {
 ```text
 1. reassignHallCalls()
    割当先が非 running な active HallCall を振り直す。候補が無ければ waiting に戻して保持
-2. すべての Elevator に AdvanceOneTick を委譲
-3. assigned な HallCall について「割当エレベーターが該当階で開扉」なら MarkServed
+2. すべての Elevator に advanceOneTick を委譲
+3. assigned な HallCall について「割当エレベーターが該当階で開扉」なら markServed
 ```
 
 1 を号機の移動より先に置くのは、振り直した号機がその tick から動き出せるようにするため。

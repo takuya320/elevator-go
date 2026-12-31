@@ -119,14 +119,14 @@ func (b *ElevatorBank) PressHallButton(
 	if err != nil {
 		return nil, false, err
 	}
-	if err := newCall.AssignTo(candidate.ID()); err != nil {
+	if err := newCall.assignTo(candidate.ID()); err != nil {
 		return nil, false, err
 	}
-	if err := candidate.AddDestination(floor); err != nil {
+	if err := candidate.addDestination(floor); err != nil {
 		// 防御的: SelectElevator は running しか返さないので通常は失敗しない。
 		return nil, false, err
 	}
-	// 同階指定で AddDestination が即時開扉した場合、次の tick で扉が閉まる前に
+	// 同階指定で addDestination が即時開扉した場合、次の tick で扉が閉まる前に
 	// served にしないと AdvanceOneTick の serve 判定が取りこぼし、call が永久に
 	// assigned のまま残る。
 	// idle 号機が同階呼びを受けたときは、出発方向を call の方向に確定する
@@ -138,7 +138,7 @@ func (b *ElevatorBank) PressHallButton(
 		if candidate.Direction() == DirectionIdle {
 			candidate.direction = direction
 		}
-		newCall.MarkServed()
+		newCall.markServed()
 		served = true
 	}
 	b.hallCalls[id] = newCall
@@ -259,7 +259,7 @@ func (b *ElevatorBank) OpenDoor(eid ElevatorID) (*Elevator, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrElevatorNotFound, eid)
 	}
-	e.OpenDoor()
+	e.openDoor()
 	return e, nil
 }
 
@@ -269,7 +269,7 @@ func (b *ElevatorBank) CloseDoor(eid ElevatorID) (*Elevator, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrElevatorNotFound, eid)
 	}
-	e.CloseDoor()
+	e.closeDoor()
 	return e, nil
 }
 
@@ -280,7 +280,7 @@ func (b *ElevatorBank) CancelHallCall(id HallCallID) error {
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrHallCallNotFound, id)
 	}
-	if c.Cancel() {
+	if c.cancel() {
 		b.emit(HallCallCanceled{CallID: id})
 	}
 	return nil
@@ -295,7 +295,7 @@ func (b *ElevatorBank) PressCarButton(eid ElevatorID, dest Floor) error {
 		return fmt.Errorf("%w: floor=%d outside [%d, %d]",
 			ErrInvalidDestinationFloor, dest.Value(), b.spec.Min().Value(), b.spec.Max().Value())
 	}
-	if err := e.AddDestination(dest); err != nil {
+	if err := e.addDestination(dest); err != nil {
 		return err
 	}
 	b.emit(CarCallRequested{ElevatorID: eid, Floor: dest})
@@ -310,7 +310,7 @@ func (b *ElevatorBank) AdvanceOneTick() {
 	// tick 内で扉が open に遷移した号機を arrived として記録。
 	for _, e := range b.sortedElevators() {
 		prevDoor := e.DoorState()
-		e.AdvanceOneTick()
+		e.advanceOneTick()
 		if prevDoor != DoorStateOpen && e.DoorState() == DoorStateOpen {
 			b.emit(ElevatorArrived{ElevatorID: e.ID(), Floor: e.CurrentFloor()})
 		}
@@ -332,7 +332,7 @@ func (b *ElevatorBank) AdvanceOneTick() {
 		// 重ねて方向ガードを掛けると、SCAN 配車で「上昇途中に下方向呼びの階を
 		// 通過したとき serve できず詰まる」regression を生む。
 		if e.IsAtFloorWithDoorOpen(c.Floor()) {
-			c.MarkServed()
+			c.markServed()
 			b.emit(HallCallServed{CallID: c.ID(), Floor: c.Floor(), ElevatorID: *eid})
 		}
 	}
@@ -355,16 +355,16 @@ func (b *ElevatorBank) reassignHallCalls() {
 		if err != nil {
 			// 候補ゼロ。assigned → waiting の遷移が起きたときだけ通知する
 			// （waiting のまま滞留している呼びで毎 tick イベントを出さない）。
-			if c.Unassign() {
+			if c.unassign() {
 				b.emit(HallCallReassigned{CallID: c.ID(), Floor: c.Floor(), Direction: c.Direction()})
 			}
 			continue
 		}
-		if err := c.AssignTo(candidate.ID()); err != nil {
+		if err := c.assignTo(candidate.ID()); err != nil {
 			// 防御的: IsActive を確認済みなので通常は失敗しない。
 			continue
 		}
-		if err := candidate.AddDestination(c.Floor()); err != nil {
+		if err := candidate.addDestination(c.Floor()); err != nil {
 			// 防御的: SelectElevator は running しか返さない。
 			continue
 		}

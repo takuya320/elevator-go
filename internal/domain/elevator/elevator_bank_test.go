@@ -106,7 +106,7 @@ func TestBank_PressHallButton(t *testing.T) {
 			wantWant: &want{Created: true, Status: HallCallStatusAssigned, Assigned: "ev-1"},
 		},
 		{
-			// 既に呼び階に居る場合、AddDestination(currentFloor) は即時開扉するため
+			// 既に呼び階に居る場合、addDestination(currentFloor) は即時開扉するため
 			// dispatch 直後に served までもっていく必要がある。
 			name:  "already at floor -> served immediately",
 			seed:  []elevSpec{{"ev-1", 5}},

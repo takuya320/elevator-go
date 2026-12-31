@@ -14,8 +14,8 @@
 
 | 現在状態                                     | イベント            | 次状態                                 | 備考                  |
 |--------------------------------------------|-------------------|--------------------------------------|---------------------|
-| `running, idle, closed, empty`               | `AddDestination(f)` (`f != current`) | `running, up/down, closed, {f}`         | `direction` を `f` の方向に決める |
-| `running, idle, closed, empty`               | `AddDestination(f)` (`f == current`) | `running, idle, open, empty`            | 即時開扉              |
+| `running, idle, closed, empty`               | `addDestination(f)` (`f != current`) | `running, up/down, closed, {f}`         | `direction` を `f` の方向に決める |
+| `running, idle, closed, empty`               | `addDestination(f)` (`f == current`) | `running, idle, open, empty`            | 即時開扉              |
 | `running, *, closed, !empty`                 | `tick`            | `running, up/down, closed, !empty` で 1 階移動 | 到着前              |
 | `running, *, closed, !empty`                 | `tick` (移動後到着) | `running, *, open, schedule\\{f}`        | 開扉、停止予定から削除   |
 | `running, *, open, *`                        | `tick` (dwell 残あり) | `running, *, open, *` で dwell-- | 扉開きの直後の tick は dwell を消費して閉じない |
@@ -120,7 +120,7 @@ current=5, direction=idle, schedule={2, 7}
 
 ### 3.3 出発方向のコミット
 
-idle 号機が同階の hall call を受け、`AddDestination(current)` が即時開扉した
+idle 号機が同階の hall call を受け、`addDestination(current)` が即時開扉した
 タイミングで、号機の `direction` を呼び方向に確定する。これがその後の §3.1 の
 2 番目のフィルタの判定材料になる。
 
@@ -131,7 +131,7 @@ idle 号機が同階の hall call を受け、`AddDestination(current)` が即�
 
 ```text
 active な HallCall のうち、割当先が非 running（または未割当）のものについて:
-  候補あり → AssignTo(新号機) + AddDestination、hall_call.reassigned を発行
+  候補あり → assignTo(新号機) + addDestination、hall_call.reassigned を発行
   候補なし → assigned なら waiting に戻し、hall_call.reassigned（elevatorId なし）を発行
              既に waiting なら何もしない（毎 tick のイベント連打を避ける）
 ```
@@ -163,7 +163,7 @@ active な HallCall のうち、割当先が非 running（または未割当）�
 1. ElevatorBank.reassignHallCalls()
    - 割当先が非 running な active HallCall を振り直す（§3.4）
    - 号機を動かす前に行うので、新しい割当先はこの tick から動き出す
-2. 各 Elevator について Elevator.AdvanceOneTick() を実行
+2. 各 Elevator について Elevator.advanceOneTick() を実行
    - operationState != running → no-op
    - holdOpen                   → 扉開きのままその tick は何もしない
    - doorState == open & dwell>0 → dwell を 1 消費し、扉開きのまま終了

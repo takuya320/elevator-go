@@ -75,7 +75,7 @@ func TestHallCall_InitialState(t *testing.T) {
 func TestHallCall_AssignTo(t *testing.T) {
 	c := mkHallCall(t, 5, DirectionUp)
 	eid, _ := NewElevatorID("ev-1")
-	if err := c.AssignTo(eid); err != nil {
+	if err := c.assignTo(eid); err != nil {
 		t.Fatalf("AssignTo: %v", err)
 	}
 	want := hallCallSnapshot{Status: HallCallStatusAssigned, HasAssignedID: true, AssignedID: "ev-1"}
@@ -99,7 +99,7 @@ func TestHallCall_MarkServed(t *testing.T) {
 		{
 			name: "served is idempotent",
 			setup: func(c *HallCall) {
-				if !c.MarkServed() {
+				if !c.markServed() {
 					t.Fatalf("setup: first MarkServed returned false")
 				}
 			},
@@ -110,7 +110,7 @@ func TestHallCall_MarkServed(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h := mkHallCall(t, 5, DirectionUp)
 			c.setup(h)
-			if got := h.MarkServed(); got != c.wantOK {
+			if got := h.markServed(); got != c.wantOK {
 				t.Errorf("MarkServed = %v want %v", got, c.wantOK)
 			}
 			if diff := cmp.Diff(c.wantState, h.Status()); diff != "" {
@@ -137,7 +137,7 @@ func TestHallCall_Cancel(t *testing.T) {
 			setup: func() *HallCall {
 				c := mkHallCall(t, 5, DirectionUp)
 				eid, _ := NewElevatorID("ev-1")
-				_ = c.AssignTo(eid)
+				_ = c.assignTo(eid)
 				return c
 			},
 			wantOK: true, wantStatus: HallCallStatusCanceled,
@@ -146,7 +146,7 @@ func TestHallCall_Cancel(t *testing.T) {
 			name: "served -> immutable",
 			setup: func() *HallCall {
 				c := mkHallCall(t, 5, DirectionUp)
-				c.MarkServed()
+				c.markServed()
 				return c
 			},
 			wantOK: false, wantStatus: HallCallStatusServed,
@@ -155,7 +155,7 @@ func TestHallCall_Cancel(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h := c.setup()
-			if got := h.Cancel(); got != c.wantOK {
+			if got := h.cancel(); got != c.wantOK {
 				t.Errorf("Cancel = %v want %v", got, c.wantOK)
 			}
 			if diff := cmp.Diff(c.wantStatus, h.Status()); diff != "" {
