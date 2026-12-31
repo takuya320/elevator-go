@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -79,7 +80,14 @@ func main() {
 
 	go ticker.Run(rootCtx)
 
-	srv := &http.Server{Addr: addr, Handler: router}
+	srv := &http.Server{
+		Addr:    addr,
+		Handler: router,
+		// リクエストの Context を rootCtx の子にする。Shutdown は処理中の接続が終わるのを
+		// 待つだけで切断はしないので、こうしないと SSE（クライアントが切るまで終わらない）が
+		// 1 本でも開いていると毎回タイムアウトまで待たされる。
+		BaseContext: func(net.Listener) context.Context { return rootCtx },
+	}
 	go func() {
 		slog.Info("listening",
 			"addr", addr,
