@@ -202,6 +202,41 @@ body::before {
   transform: translateY(-1px);
 }
 
+.error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin: -1rem 0 1.25rem;
+  padding: 0.65rem 0.9rem;
+  background: rgba(248, 113, 113, 0.08);
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  box-shadow: 0 0 16px var(--danger-glow);
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.error-banner-text {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.error-banner-close {
+  flex: none;
+  padding: 0 0.3rem;
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 1rem;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.error-banner-close:hover {
+  color: var(--text-primary);
+}
+
 .loading {
   color: var(--text-muted);
   text-align: center;

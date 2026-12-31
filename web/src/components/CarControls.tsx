@@ -1,4 +1,5 @@
 import type { Elevator, OperationState } from '../types'
+import { reportApiError } from '../notify'
 import {
   closeDoor,
   openDoor,
@@ -70,7 +71,7 @@ function HomeControls({ elevator }: { elevator: Elevator }) {
             checked={elevator.autoReturnEnabled}
             onChange={(ev) =>
               setAutoReturnEnabled(elevator.id, ev.target.checked).catch((err) =>
-                console.error('setAutoReturnEnabled', err),
+                reportApiError('自動帰還の切替', err),
               )
             }
           />
@@ -82,7 +83,7 @@ function HomeControls({ elevator }: { elevator: Elevator }) {
             value={elevator.homeFloor}
             onChange={(ev) =>
               setHomeFloor(elevator.id, Number(ev.target.value)).catch((err) =>
-                console.error('setHomeFloor', err),
+                reportApiError('ホーム階の変更', err),
               )
             }
           >
@@ -105,13 +106,13 @@ function DoorControls({ elevator }: { elevator: Elevator }) {
       <div className="door-buttons">
         <button
           className={elevator.doorHoldOpen ? 'active' : ''}
-          onClick={() => openDoor(elevator.id).catch((err) => console.error('openDoor', err))}
+          onClick={() => openDoor(elevator.id).catch((err) => reportApiError('扉を開く操作', err))}
           aria-label="開"
         >
           開
         </button>
         <button
-          onClick={() => closeDoor(elevator.id).catch((err) => console.error('closeDoor', err))}
+          onClick={() => closeDoor(elevator.id).catch((err) => reportApiError('扉を閉じる操作', err))}
           aria-label="閉"
         >
           閉
@@ -138,7 +139,9 @@ function AdminControls({ elevator }: { elevator: Elevator }) {
             className={elevator.operationState === state ? 'active' : ''}
             disabled={elevator.operationState === state}
             onClick={() =>
-              setOperationState(elevator.id, state).catch((err) => console.error('setState', err))
+              setOperationState(elevator.id, state).catch((err) =>
+                reportApiError('運転状態の変更', err),
+              )
             }
           >
             {label}
