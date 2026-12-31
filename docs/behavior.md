@@ -94,7 +94,7 @@ current=5, direction=idle, schedule={2, 7}
 
 ### 実装メモ
 
-`Elevator.nextFloor()` でこのロジックを担う。`StopSchedule.Floors()` は順序非保証なので、選択時に `direction` と `currentFloor` を見てソートする。
+`StopSchedule.NextFloor(current, direction)` がこのロジックを担い、`Elevator.advanceOneTick()` が現在階と方向を渡して呼ぶ。`StopSchedule` は集合なので、選択のたびに階をソートしてから方向に沿って探す。
 
 ---
 

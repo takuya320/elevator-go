@@ -7,7 +7,7 @@ import (
 )
 
 // webdist/ は web/ の Vite ビルド出力先（embed の制約で同パッケージ配下に置く）。
-// build 出力は git 管理対象外で、フレッシュ clone 直後は .gitkeep のみ。
+// build 出力は git 管理対象外で、フレッシュ clone 直後は .gitignore のみ。
 //
 //go:embed all:webdist
 var webDistFS embed.FS
