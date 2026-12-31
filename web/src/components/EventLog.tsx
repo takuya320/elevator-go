@@ -33,7 +33,7 @@ function sentence(e: SimulationEvent): string {
     case 'hall_call.served':
       return `${name}が${e.floor}階のお客さんを乗せました。`
     case 'hall_call.canceled':
-      return '呼び出しが取り消されました。'
+      return `${e.floor}階の${dir}の呼び出しが取り消されました。`
     case 'hall_call.reassigned':
       // elevatorId 省略 = 受け入れ可能な号機が無く waiting に戻った。
       return e.elevatorId

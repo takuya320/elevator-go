@@ -9,19 +9,41 @@ export function carName(id: string): string {
   return m ? `${m[1]}号機` : id
 }
 
-// 次に止まる階。サーバーの StopSchedule.NextFloor と同じ規則
-// （進行方向で最も近い階 → 無ければ反転して最も近い階）。
+// 次に扉を開ける階。サーバーの停止規則（docs/behavior.md §2）と同じ:
+// 進行方向の先にある「かご内の行先・同じ向きのホール呼び」のうち最も近い階。無ければ
+// 逆向きのホール呼びのうち最も先の階（そこで折り返す）。その方向に何も無ければ反転。
 export function nextStop(e: Elevator): number | null {
-  const stops = [...e.destinationFloors].sort((a, b) => a - b)
-  if (stops.length === 0) return null
   const cur = e.currentFloor
-  if (e.direction === 'up') return stops.find((f) => f > cur) ?? stops[stops.length - 1]
-  if (e.direction === 'down') return [...stops].reverse().find((f) => f < cur) ?? stops[0]
-  return stops.reduce((best, f) => {
+  const calls = e.assignedHallCalls
+  const toward = (dir: 'up' | 'down'): number | null => {
+    const beyond = (f: number) => (dir === 'up' ? f > cur : f < cur)
+    const nearest = (fs: number[]) =>
+      fs.length === 0 ? null : dir === 'up' ? Math.min(...fs) : Math.max(...fs)
+    const farthest = (fs: number[]) =>
+      fs.length === 0 ? null : dir === 'up' ? Math.max(...fs) : Math.min(...fs)
+    const same = [
+      ...e.destinationFloors,
+      ...calls.filter((c) => c.direction === dir).map((c) => c.floor),
+    ].filter(beyond)
+    const opposite = calls.filter((c) => c.direction !== dir).map((c) => c.floor).filter(beyond)
+    return nearest(same) ?? farthest(opposite)
+  }
+  if (e.direction === 'up') return toward('up') ?? toward('down')
+  if (e.direction === 'down') return toward('down') ?? toward('up')
+  const all = plannedStops(e).filter((f) => f !== cur)
+  if (all.length === 0) return null
+  const best = all.reduce((a, f) => {
     const df = Math.abs(f - cur)
-    const db = Math.abs(best - cur)
-    return df < db || (df === db && f > best) ? f : best
+    const da = Math.abs(a - cur)
+    return df < da || (df === da && f > a) ? f : a
   })
+  return toward(best > cur ? 'up' : 'down')
+}
+
+// 扉を開ける予定の階。かご内の行先（destinationFloors）に、割り当てられたホール呼びの
+// 階を足したもの。
+export function plannedStops(e: Elevator): number[] {
+  return [...new Set([...e.destinationFloors, ...e.assignedHallCalls.map((c) => c.floor)])]
 }
 
 export function carStatus(e: Elevator): string {
@@ -35,10 +57,8 @@ export function carStatus(e: Elevator): string {
   return `${e.direction === 'up' ? '上' : '下'}へ動いています。次は${next}階に止まります`
 }
 
-// 止めた号機もサーバー上は direction を保ったままなので、動いているように見せない。
-export function directionArrow(e: Elevator): string {
-  if (e.operationState !== 'running') return ''
-  return e.direction === 'up' ? '▲' : e.direction === 'down' ? '▼' : ''
+export function directionArrow(d: Elevator['direction']): string {
+  return d === 'up' ? '▲' : d === 'down' ? '▼' : ''
 }
 
 export function stateChangeSentence(name: string, to?: OperationState): string {

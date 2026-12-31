@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react'
 import type { Elevator, FloorRange, HallCall, SimulationState } from '../types'
 import { hallKey } from '../App'
-import { carName, directionArrow } from '../describe'
+import { carName, directionArrow, plannedStops } from '../describe'
 
 // 階数が多い建物でも縦に伸びすぎないよう、行の高さを階数で切り替える。
 function rowHeight(floorCount: number): number {
@@ -152,12 +152,12 @@ function ShaftColumn({
       >
         <span className="plate-name">{name}</span>
         <span className="plate-at num">
-          <span className="plate-arrow">{directionArrow(elevator)}</span>
+          <span className="plate-arrow">{directionArrow(elevator.direction)}</span>
           {elevator.currentFloor}
         </span>
       </button>
       <div className="shaft">
-        {elevator.destinationFloors.map((f) => (
+        {plannedStops(elevator).map((f) => (
           <span key={f} className={`stop-dot ${unavailable ? 'unavailable' : ''}`} style={{ '--at': rowOf(f) } as CSSProperties} />
         ))}
         <button

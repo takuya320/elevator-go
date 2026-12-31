@@ -47,7 +47,7 @@ export function CarPanel({
       )}
 
       <div className={`panel-display ${running ? '' : 'unavailable'}`}>
-        <span className="panel-arrow">{directionArrow(selected)}</span>
+        <span className="panel-arrow">{directionArrow(selected.direction)}</span>
         <span className="panel-floor num">{selected.currentFloor}</span>
         <span className="panel-status" aria-live="polite">
           {carStatus(selected)}
