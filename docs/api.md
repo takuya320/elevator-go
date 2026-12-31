@@ -348,9 +348,12 @@ n 階にいる人から見えるエレベーター一覧。
 
 ### 7.1 GET `/hall-calls`
 
-保持している全呼びからの横断検索。**`served` / `canceled` も消さずに残している**ので、
-無指定だとシミュレーション開始以降の全件が返る。点灯中のボタンだけが欲しいなら
-`?status=waiting,assigned`。
+保持している全呼びからの横断検索。`served` / `canceled` も履歴として残しているので、
+無指定だと完了済みも返る。点灯中のボタンだけが欲しいなら `?status=waiting,assigned`。
+
+完了済み（`served` / `canceled`）の保持は **直近 100 件まで**。超えた分は tick のたびに
+古い順（`createdAt`）に破棄する。`waiting` / `assigned` は件数に関わらず保持する。
+破棄された呼びの ID は以後 `404 CALL_NOT_FOUND` になる。
 
 **Query**
 - `status` (任意): `waiting` / `assigned` / `served` / `canceled`（カンマ区切り可）。

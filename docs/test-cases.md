@@ -107,7 +107,8 @@
 - `GET /elevators/{id}` → 未知の ID は 404 `ELEVATOR_NOT_FOUND`
 - `POST /elevators` → 201。`homeFloor` は `initialFloor` を引き継ぐ。追加後は配車候補に入る
 - `POST /elevators` の異常系 → ID 重複・空 ID は 400 `INVALID_REQUEST`、範囲外階は 400 `OUT_OF_RANGE`
-- `GET /hall-calls` → 無指定は served / canceled も含む全件。`status` は複数指定可、未知の値は 400
+- 完了済み（served / canceled）は直近 100 件だけ残り、古い順に消える。active は消えない
+- `GET /hall-calls` → 無指定は served / canceled も含む（保持している）全件。`status` は複数指定可、未知の値は 400
 - `GET /hall-calls?floor=` → 絞り込みなので範囲外でも 0 件（エラーにしない）
 - `GET /floors/{floor}/hall-calls` → 階がリソースなので範囲外は 400 `OUT_OF_RANGE`
 
