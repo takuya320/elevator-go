@@ -412,6 +412,9 @@ func TestElevator_StopOrder_SCAN(t *testing.T) {
 	}{
 		{"up scan: 5,7,2", 3, DirectionUp, []int{2, 5, 7}, []int{5, 7, 2}},
 		{"down scan: 6,3,10", 8, DirectionDown, []int{3, 6, 10}, []int{6, 3, 10}},
+		// 反転時に途中の停止予定階を素通りしない（端まで行ってから戻らない）。
+		{"up with stops only below: nearest first", 5, DirectionUp, []int{2, 4}, []int{4, 2}},
+		{"down with stops only above: nearest first", 5, DirectionDown, []int{6, 8}, []int{6, 8}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

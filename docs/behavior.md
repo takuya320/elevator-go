@@ -71,7 +71,8 @@ serve 判定では方向は見ない。「同号機が同階の up と down の�
 ```text
 direction == up   なら、現在階より上の最も近い停止階
 direction == down なら、現在階より下の最も近い停止階
-その方向に予定がなくなったら反転して反対側の最遠/最近を選ぶ
+その方向に予定がなくなったら反転し、反対側で最も近い停止階を選ぶ
+（端の階を選ぶと途中の停止予定階を通過してしまうため）
 direction == idle なら、距離最小の停止階に向け方向を決定
 ```
 
@@ -83,6 +84,9 @@ current=3, direction=up, schedule={2, 5, 7}
 
 current=8, direction=down, schedule={3, 6, 10}
   next → 6 → 3 → 10 (反転後)
+
+current=5, direction=up, schedule={2, 4}   (上に予定なし)
+  next → 4 (反転後、近い方から) → 2
 
 current=5, direction=idle, schedule={2, 7}
   next → 7 (距離 2、idle なら近い方) → 2
