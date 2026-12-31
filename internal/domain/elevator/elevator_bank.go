@@ -273,13 +273,20 @@ func (b *ElevatorBank) PatchElevator(id ElevatorID, p ElevatorPatch) (*Elevator,
 	if p.CurrentFloor != nil {
 		e.currentFloor = *p.CurrentFloor
 	}
+	// 扉は doorState だけを書き換えない。「開」保持や dwell と食い違うと、閉じたはずの
+	// 扉が次の tick で開き直す。閉は「閉」ボタン、開は到着時の開扉と同じ遷移を通す。
+	// 閉扉は方向を決め直すので、明示された Direction より先に適用する。
+	if p.DoorState != nil {
+		if *p.DoorState == DoorStateOpen {
+			e.openDoorOnArrival()
+		} else {
+			e.closeDoor(b.hallStopsOf(id))
+		}
+	}
 	if p.Direction != nil {
 		e.direction = *p.Direction
 		// 回送中の印を残すと、書き込んだ方向が約束として扱われない。
 		e.returning = false
-	}
-	if p.DoorState != nil {
-		e.doorState = *p.DoorState
 	}
 	if p.OperationState != nil && *p.OperationState != prevState {
 		e.setOperationState(*p.OperationState, b.hallStopsOf(id))

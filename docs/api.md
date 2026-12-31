@@ -335,7 +335,7 @@ n 階にいる人から見えるエレベーター一覧。
 }
 ```
 
-`doorState` は `open` / `closed` のみ受け付ける。`currentFloor` / `homeFloor` の範囲検証は集約側で行い、外れていれば 400 `OUT_OF_RANGE`。
+`doorState` は `open` / `closed` のみ受け付ける。`closed` は「閉」ボタンと同じ遷移（`doorHoldOpen` も解除）、`open` は到着時の開扉と同じ遷移（dwell のあと自動で閉まる。保持したいときは `doors/open` を使う）。`currentFloor` / `homeFloor` の範囲検証は集約側で行い、外れていれば 400 `OUT_OF_RANGE`。
 
 **Response 200**: `Elevator`
 

@@ -1078,3 +1078,45 @@ func TestBank_AddElevator_RejectsBeyondMaxElevators(t *testing.T) {
 		t.Errorf("elevator count mismatch (-want +got):\n%s", diff)
 	}
 }
+
+// PATCH の doorState は扉の状態機械を通す。保持や dwell と食い違う状態を作らない。
+func TestBank_PatchElevator_DoorStateGoesThroughDoorTransitions(t *testing.T) {
+	type state struct {
+		Door     DoorState
+		HoldOpen bool
+	}
+	snap := func(e *Elevator) state { return state{Door: e.DoorState(), HoldOpen: e.HoldOpen()} }
+
+	t.Run("closed releases hold-open and stays closed", func(t *testing.T) {
+		bank := mkBank(t, 1, 10, elevSpec{"ev-1", 3})
+		if _, err := bank.OpenDoor("ev-1"); err != nil {
+			t.Fatalf("OpenDoor: %v", err)
+		}
+		closed := DoorStateClosed
+		ev, err := bank.PatchElevator("ev-1", ElevatorPatch{DoorState: &closed})
+		if err != nil {
+			t.Fatalf("PatchElevator: %v", err)
+		}
+		bank.AdvanceOneTick()
+		if diff := cmp.Diff(state{Door: DoorStateClosed}, snap(ev)); diff != "" {
+			t.Errorf("after patch closed + tick mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("open stays open for the dwell then closes", func(t *testing.T) {
+		bank := mkBank(t, 1, 10, elevSpec{"ev-1", 3})
+		open := DoorStateOpen
+		ev, err := bank.PatchElevator("ev-1", ElevatorPatch{DoorState: &open})
+		if err != nil {
+			t.Fatalf("PatchElevator: %v", err)
+		}
+		bank.AdvanceOneTick()
+		afterDwell := snap(ev)
+		bank.AdvanceOneTick()
+		got := []state{afterDwell, snap(ev)}
+		want := []state{{Door: DoorStateOpen}, {Door: DoorStateClosed}}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("door after patch open mismatch (-want +got):\n%s", diff)
+		}
+	})
+}
