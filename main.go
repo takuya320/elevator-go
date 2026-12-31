@@ -38,10 +38,13 @@ func main() {
 	advance := usecase.NewAdvanceTick(repo, simClk, locker, wallClock)
 	getState := usecase.NewGetState(repo, simClk, locker)
 
+	broadcaster := server.NewBroadcaster()
+	tickRunner := server.NewTickRunner(advance, broadcaster)
+
 	deps := server.HandlerDeps{
 		PressHallButton:     usecase.NewPressHallButton(repo, locker, wallClock, idGen),
 		PressCarButton:      usecase.NewPressCarButton(repo, locker),
-		AdvanceTick:         advance,
+		Tick:                tickRunner,
 		GetVisibleElevators: usecase.NewGetVisibleElevators(repo, locker),
 		ResetSimulation:     usecase.NewResetSimulation(repo, simClk, locker, defaultRange, defaultElevators),
 		PatchElevator:       usecase.NewPatchElevator(repo, locker),
@@ -62,9 +65,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	broadcaster := server.NewBroadcaster()
 	sse := server.NewSSEHandler(broadcaster, getState)
-	ticker := server.NewAutoTicker(tickInterval, advance, broadcaster)
+	ticker := server.NewAutoTicker(tickInterval, tickRunner)
 
 	router, err := server.NewRouter(server.NewHandler(deps), sse, parseCSV(os.Getenv("CORS_ALLOWED_ORIGINS")))
 	if err != nil {

@@ -52,7 +52,8 @@ elevator-go/
 │           ├── cors.go                  CORS_ALLOWED_ORIGINS ベースの CORS middleware
 │           ├── log_middleware.go        リクエストログ middleware
 │           ├── broadcaster.go           SSE 用 pub/sub（バッファ満杯はドロップ）
-│           ├── auto_ticker.go           goroutine: AdvanceTick → broadcast
+│           ├── tick_runner.go           AdvanceTick → broadcast を直列化（auto / 手動 tick 共通）
+│           ├── auto_ticker.go           goroutine: 間隔ごとに TickRunner を回す
 │           ├── sse.go                   GET /events: 初期状態 + tick イベント配信
 │           ├── static.go                webdist/ を embed.FS で配信
 │           └── webdist/                 React build 出力 (.gitignore のみ追跡)
