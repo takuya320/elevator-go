@@ -34,13 +34,13 @@
 ### 初期状態
 - `NewElevator(id, initial)` → `currentFloor=initial`, `direction=idle`, `doorState=closed`, `operationState=running`, `stopSchedule` 空
 
-### `AddDestination`
+### `addDestination`
 - 通常追加で `stopSchedule` に入る
 - 現在階と同じ階を指定 → `doorState=open`、`stopSchedule` には**入らない**
 - `operationState=stopped` で呼ぶ → `ErrElevatorNotRunning`
 - `operationState=maintenance` で呼ぶ → `ErrElevatorNotRunning`
 
-### `AdvanceOneTick` (§1.1, §4.1)
+### `advanceOneTick` (§1.1, §4.1)
 - `running, idle, closed, empty` で tick → 何も変わらない
 - `running, idle, closed, schedule={5}` (current=3) で tick → `currentFloor=4`, `direction=up`, `closed`
 - 移動して目的階到達 → `currentFloor=5`, `door=open`, `schedule` から `5` が消える
@@ -61,10 +61,10 @@
 
 - `direction=idle` で `NewHallCall` → `ErrInvalidHallCallDirection`
 - 初期状態は `status=waiting`, `assignedElevatorID=nil`
-- `AssignTo(id)` → `status=assigned`, `assignedElevatorID=id`
-- `MarkServed()` → `status=served`
-- `Cancel()` で `waiting`/`assigned` → `canceled`
-- `Cancel()` を `served` に対して呼んでも変化しない
+- `assignTo(id)` → `status=assigned`, `assignedElevatorID=id`
+- `markServed()` → `status=served`
+- `cancel()` で `waiting`/`assigned` → `canceled`
+- `cancel()` を `served` に対して呼んでも変化しない
 
 ---
 
@@ -98,7 +98,7 @@
 - 現在階と同じ階指定 → 開扉のみ（成功）
 
 ### `AdvanceOneTick`
-- 全号機の `AdvanceOneTick` を呼ぶ
+- 全号機の `advanceOneTick` を呼ぶ
 - 割当済み `HallCall` の階で号機が開扉 → `served` に遷移
 - `served` 後に再度 tick しても多重遷移しない
 

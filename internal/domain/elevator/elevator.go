@@ -54,17 +54,11 @@ func (e *Elevator) IsAtFloorWithDoorOpen(f Floor) bool {
 	return e.currentFloor.Equals(f) && e.doorState == DoorStateOpen
 }
 
-// 管理者操作: 運転状態を直接書き換える。schedule や direction は保持される。
-// 不正値の検証は呼び出し側 (Bank.PatchElevator) の責務。
-func (e *Elevator) SetOperationState(s OperationState) {
-	e.operationState = s
-}
-
 // 開ボタン: 扉を開けて hold-open 状態へ移行する。明示的に CloseDoor が
 // 呼ばれるまで AdvanceOneTick は move も自動閉扉もしない。
 // hold-open の間は dwell カウントを使わないので 0 にしておく
 // （閉ボタンで即時に閉じられるようにするため）。
-func (e *Elevator) OpenDoor() {
+func (e *Elevator) openDoor() {
 	e.doorState = DoorStateOpen
 	e.holdOpen = true
 	e.doorDwell = 0
@@ -72,7 +66,7 @@ func (e *Elevator) OpenDoor() {
 
 // 閉ボタン: hold-open を解除し扉を閉じる。次 tick から通常の運行に戻る。
 // 残っていた dwell も即時消費したいので 0 にする。
-func (e *Elevator) CloseDoor() {
+func (e *Elevator) closeDoor() {
 	e.doorState = DoorStateClosed
 	e.holdOpen = false
 	e.doorDwell = 0
@@ -93,7 +87,7 @@ func (e *Elevator) setAutoReturnEnabled(b bool) { e.autoReturnEnabled = b }
 
 // 行先 == 現在階のときは schedule に積まずに即座に開扉する。
 // 範囲検証は集約 (ElevatorBank) 側で行う前提。
-func (e *Elevator) AddDestination(f Floor) error {
+func (e *Elevator) addDestination(f Floor) error {
 	if !e.IsRunning() {
 		return fmt.Errorf("%w: elevator=%s state=%s", ErrElevatorNotRunning, e.id, e.operationState)
 	}
@@ -112,7 +106,7 @@ func (e *Elevator) AddDestination(f Floor) error {
 //  3. schedule 空: 自動帰還オン & 非ホーム階なら home を積み直してフォールスルー、
 //     それ以外は idle にする
 //  4. 次目的階へ 1 階移動。到着時は schedule から削除し開扉（dwell リセット）。
-func (e *Elevator) AdvanceOneTick() {
+func (e *Elevator) advanceOneTick() {
 	if e.operationState != OperationStateRunning {
 		return
 	}
@@ -153,7 +147,7 @@ func (e *Elevator) AdvanceOneTick() {
 		return
 	}
 	if e.currentFloor.Equals(target) {
-		// 防御的: AddDestination(current) は schedule に積まないので通常は到達しない。
+		// 防御的: addDestination(current) は schedule に積まないので通常は到達しない。
 		e.stopSchedule.Remove(e.currentFloor)
 		e.openDoorOnArrival()
 		return

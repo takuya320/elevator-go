@@ -18,7 +18,7 @@ func mkElevator(t *testing.T, id string, floor int) *Elevator {
 
 func tickN(e *Elevator, n int) {
 	for range n {
-		e.AdvanceOneTick()
+		e.advanceOneTick()
 	}
 }
 
@@ -55,7 +55,7 @@ func TestElevator_InitialState(t *testing.T) {
 	}
 }
 
-func TestElevator_AddDestination(t *testing.T) {
+func TestElevator_addDestination(t *testing.T) {
 	cases := []struct {
 		name      string
 		current   int
@@ -105,7 +105,7 @@ func TestElevator_AddDestination(t *testing.T) {
 			if c.opState != "" {
 				e.operationState = c.opState
 			}
-			err := e.AddDestination(NewFloor(c.dest))
+			err := e.addDestination(NewFloor(c.dest))
 			if c.wantErr != nil {
 				if !errors.Is(err, c.wantErr) {
 					t.Errorf("err = %v, want %v", err, c.wantErr)
@@ -141,8 +141,8 @@ func TestElevator_AdvanceOneTick(t *testing.T) {
 			name: "moves toward next stop",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 3)
-				if err := e.AddDestination(NewFloor(5)); err != nil {
-					t.Fatalf("AddDestination: %v", err)
+				if err := e.addDestination(NewFloor(5)); err != nil {
+					t.Fatalf("addDestination: %v", err)
 				}
 				return e
 			},
@@ -156,7 +156,7 @@ func TestElevator_AdvanceOneTick(t *testing.T) {
 			name: "opens door on arrival",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 3)
-				_ = e.AddDestination(NewFloor(5))
+				_ = e.addDestination(NewFloor(5))
 				return e
 			},
 			ticks: 2,
@@ -169,7 +169,7 @@ func TestElevator_AdvanceOneTick(t *testing.T) {
 			name: "open door stays open during dwell tick",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 5)
-				_ = e.AddDestination(NewFloor(5)) // opens door
+				_ = e.addDestination(NewFloor(5)) // opens door
 				return e
 			},
 			ticks: 1, // dwell を 1 消費するだけで扉は開いたまま。
@@ -182,7 +182,7 @@ func TestElevator_AdvanceOneTick(t *testing.T) {
 			name: "open door closes after dwell expires",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 5)
-				_ = e.AddDestination(NewFloor(5))
+				_ = e.addDestination(NewFloor(5))
 				return e
 			},
 			ticks: 2, // dwell 消費 → 閉扉。
@@ -195,7 +195,7 @@ func TestElevator_AdvanceOneTick(t *testing.T) {
 			name: "goes idle when schedule empties",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 3)
-				_ = e.AddDestination(NewFloor(5))
+				_ = e.addDestination(NewFloor(5))
 				return e
 			},
 			ticks: 5, // 3->4, 4->5 (open), dwell, close, idle
@@ -270,9 +270,9 @@ func TestElevator_AutoReturn(t *testing.T) {
 	t.Run("hall call interrupts auto-return", func(t *testing.T) {
 		e := mk(10, 1, true)
 		// 1 tick で 10→9 に向かう。途中で 7 へ呼ばれる想定。
-		e.AdvanceOneTick()
-		if err := e.AddDestination(NewFloor(7)); err != nil {
-			t.Fatalf("AddDestination: %v", err)
+		e.advanceOneTick()
+		if err := e.addDestination(NewFloor(7)); err != nil {
+			t.Fatalf("addDestination: %v", err)
 		}
 		// 9→8→7 (open) で 7 に到着。
 		tickN(e, 2)
@@ -293,9 +293,9 @@ func TestElevator_HoldOpen(t *testing.T) {
 			name: "OpenDoor pins door across ticks",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 1)
-				_ = e.AddDestination(NewFloor(5))
-				e.OpenDoor()
-				e.AdvanceOneTick() // hold-open 中は動かない
+				_ = e.addDestination(NewFloor(5))
+				e.openDoor()
+				e.advanceOneTick() // hold-open 中は動かない
 				return e
 			},
 			want: elevatorSnapshot{
@@ -307,11 +307,11 @@ func TestElevator_HoldOpen(t *testing.T) {
 			name: "CloseDoor resumes operation",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 1)
-				_ = e.AddDestination(NewFloor(5))
-				e.OpenDoor()
-				e.AdvanceOneTick()
-				e.CloseDoor()
-				e.AdvanceOneTick()
+				_ = e.addDestination(NewFloor(5))
+				e.openDoor()
+				e.advanceOneTick()
+				e.closeDoor()
+				e.advanceOneTick()
 				return e
 			},
 			want: elevatorSnapshot{
@@ -418,7 +418,7 @@ func TestElevator_StopOrder_SCAN(t *testing.T) {
 			e := mkElevator(t, "ev-1", c.current)
 			e.direction = c.direction
 			for _, f := range c.stops {
-				_ = e.AddDestination(NewFloor(f))
+				_ = e.addDestination(NewFloor(f))
 			}
 			got := captureArrivals(e, 30)
 			if diff := cmp.Diff(c.want, got); diff != "" {
@@ -434,7 +434,7 @@ func captureArrivals(e *Elevator, maxTicks int) []int {
 	visited := []int{}
 	prevDoor := e.DoorState()
 	for range maxTicks {
-		e.AdvanceOneTick()
+		e.advanceOneTick()
 		if prevDoor != DoorStateOpen && e.DoorState() == DoorStateOpen {
 			visited = append(visited, e.CurrentFloor().Value())
 		}

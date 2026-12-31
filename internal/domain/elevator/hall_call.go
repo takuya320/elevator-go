@@ -48,7 +48,7 @@ func (c *HallCall) IsActive() bool {
 	return c.status == HallCallStatusWaiting || c.status == HallCallStatusAssigned
 }
 
-func (c *HallCall) AssignTo(eid ElevatorID) error {
+func (c *HallCall) assignTo(eid ElevatorID) error {
 	if !c.IsActive() {
 		return fmt.Errorf("hall call %s: cannot assign in status %s", c.id, c.status)
 	}
@@ -58,7 +58,7 @@ func (c *HallCall) AssignTo(eid ElevatorID) error {
 	return nil
 }
 
-func (c *HallCall) MarkServed() bool {
+func (c *HallCall) markServed() bool {
 	if !c.IsActive() {
 		return false
 	}
@@ -68,7 +68,7 @@ func (c *HallCall) MarkServed() bool {
 
 // 割当先が運転停止したときに waiting へ戻す。呼び自体は消さない
 // （ホールボタンは点灯したまま、応答できる号機が現れるのを待つ）。
-func (c *HallCall) Unassign() bool {
+func (c *HallCall) unassign() bool {
 	if c.status != HallCallStatusAssigned {
 		return false
 	}
@@ -78,7 +78,7 @@ func (c *HallCall) Unassign() bool {
 }
 
 // served / canceled は不変。
-func (c *HallCall) Cancel() bool {
+func (c *HallCall) cancel() bool {
 	if c.status == HallCallStatusServed || c.status == HallCallStatusCanceled {
 		return false
 	}
