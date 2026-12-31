@@ -3,6 +3,7 @@ import { useSimulationStream } from './sse'
 import { Building } from './components/Building'
 import { EventLog, type LogEntry } from './components/EventLog'
 import { pressCar, pressHall, resetSimulation } from './api'
+import { onApiError, reportApiError } from './notify'
 
 const MAX_EVENT_LOG = 100
 
@@ -10,6 +11,9 @@ const MAX_EVENT_LOG = 100
 // サーバ状態に痕跡が残らないケースだと smart 比較では消せない。
 // auto-tick 間隔 (既定 1s) を超える保険値を置く。
 const OPTIMISTIC_TTL_MS = 2000
+
+// エラー表示を自動で消すまでの時間。読める長さは残しつつ、古い失敗が居座らないようにする。
+const ERROR_BANNER_TTL_MS = 6000
 
 export function App() {
   const state = useSimulationStream()
@@ -21,6 +25,16 @@ export function App() {
   // （timestamp は同一 tick 内で重複し、配列 index は prepend でずれるため）。
   const [eventLog, setEventLog] = useState<LogEntry[]>([])
   const eventSeq = useRef(0)
+  // 失敗を console にしか出さないと、409（割当不能）などでボタンが黙って消灯するだけになる。
+  const [apiError, setApiError] = useState<string | null>(null)
+
+  useEffect(() => onApiError(setApiError), [])
+
+  useEffect(() => {
+    if (apiError === null) return
+    const timer = window.setTimeout(() => setApiError(null), ERROR_BANNER_TTL_MS)
+    return () => window.clearTimeout(timer)
+  }, [apiError])
 
   useEffect(() => {
     if (!state || !state.events || state.events.length === 0) return
@@ -85,7 +99,7 @@ export function App() {
     setOptimisticHall((prev) => new Set(prev).add(key))
     const timer = window.setTimeout(() => removeOptimisticHall(key), OPTIMISTIC_TTL_MS)
     pressHall(floor, direction).catch((err) => {
-      console.error('pressHall', err)
+      reportApiError('ホール呼び', err)
       window.clearTimeout(timer)
       removeOptimisticHall(key)
     })
@@ -104,7 +118,7 @@ export function App() {
       OPTIMISTIC_TTL_MS,
     )
     pressCar(elevatorId, floor).catch((err) => {
-      console.error('pressCar', err)
+      reportApiError('行先指定', err)
       window.clearTimeout(timer)
       removeOptimisticCar(elevatorId, floor)
     })
@@ -114,7 +128,7 @@ export function App() {
     setOptimisticHall(new Set())
     setOptimisticCar(new Map())
     setEventLog([])
-    resetSimulation().catch((err) => console.error('reset', err))
+    resetSimulation().catch((err) => reportApiError('リセット', err))
   }
 
   return (
@@ -139,6 +153,18 @@ export function App() {
           Reset
         </button>
       </header>
+      {apiError !== null && (
+        <div className="error-banner" role="alert">
+          <span className="error-banner-text">{apiError}</span>
+          <button
+            className="error-banner-close"
+            aria-label="エラー表示を閉じる"
+            onClick={() => setApiError(null)}
+          >
+            ×
+          </button>
+        </div>
+      )}
       {state ? (
         <>
           <Building

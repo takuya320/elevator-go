@@ -12,8 +12,15 @@ import type { OperationState } from './types'
 const baseUrl = import.meta.env.VITE_API_BASE?.trim() || '/'
 const client = createClient<paths>({ baseUrl })
 
+// サーバのエラー body は { error: { code, message } }。画面に出すので message を取り出す。
+// 形が違う場合（プロキシのエラーページなど）は中身をそのまま文字列化して手掛かりを残す。
+function toError(error: unknown): Error {
+  const message = (error as { error?: { message?: unknown } } | null)?.error?.message
+  return new Error(typeof message === 'string' ? message : JSON.stringify(error))
+}
+
 function unwrap<T>(data: T | undefined, error: unknown): T {
-  if (error !== undefined) throw new Error(JSON.stringify(error))
+  if (error !== undefined) throw toError(error)
   if (data === undefined) throw new Error('empty response')
   return data
 }
@@ -68,7 +75,7 @@ export async function cancelHallCall(callId: string) {
   const { error } = await client.DELETE('/hall-calls/{callId}', {
     params: { path: { callId } },
   })
-  if (error !== undefined) throw new Error(JSON.stringify(error))
+  if (error !== undefined) throw toError(error)
 }
 
 export async function setHomeFloor(elevatorId: string, homeFloor: number) {
