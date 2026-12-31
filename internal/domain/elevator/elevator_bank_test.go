@@ -1017,3 +1017,46 @@ func TestBank_SingleElevatorHeldOpen_KeepsCallUntilDoorCloses(t *testing.T) {
 		t.Errorf("after close mismatch (-want +got):\n%s", diff)
 	}
 }
+
+func TestBank_AdvanceOneTick_PrunesOldCompletedHallCalls(t *testing.T) {
+	// 同階の呼びは即時 served になる。上限を超えた分は古い順に消え、active は残る。
+	bank := mkBank(t, 1, 10, elevSpec{"ev-1", 1})
+	cid, clock := 0, 0
+	const extra = 5
+	var first, last *HallCall
+	for i := range maxCompletedHallCalls + extra {
+		c, _, err := bank.PressHallButton(nextHallCallID(&cid), NewFloor(1), DirectionUp, fixedClock(&clock))
+		if err != nil {
+			t.Fatalf("PressHallButton #%d: %v", i, err)
+		}
+		if first == nil {
+			first = c
+		}
+		last = c
+	}
+	active, _, err := bank.PressHallButton(nextHallCallID(&cid), NewFloor(7), DirectionDown, fixedClock(&clock))
+	if err != nil {
+		t.Fatalf("PressHallButton active: %v", err)
+	}
+	bank.AdvanceOneTick()
+
+	has := func(id HallCallID) bool {
+		for _, c := range bank.HallCalls() {
+			if c.ID() == id {
+				return true
+			}
+		}
+		return false
+	}
+	type state struct {
+		Total     int
+		HasOldest bool
+		HasNewest bool
+		HasActive bool
+	}
+	got := state{len(bank.HallCalls()), has(first.ID()), has(last.ID()), has(active.ID())}
+	want := state{Total: maxCompletedHallCalls + 1, HasOldest: false, HasNewest: true, HasActive: true}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("prune mismatch (-want +got):\n%s", diff)
+	}
+}

@@ -270,6 +270,8 @@ paths:
       description: >-
         served / canceled も含めて保持している全件から絞り込む。
         点灯中のボタンだけが欲しい場合は status=waiting,assigned を指定する。
+        served / canceled は直近 100 件までしか保持しない（古い順に破棄。
+        waiting / assigned は件数に関わらず保持する）。
       operationId: listHallCalls
       tags: [admin]
       parameters:

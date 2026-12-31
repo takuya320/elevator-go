@@ -6,6 +6,11 @@ import (
 	"time"
 )
 
+// 完了済み（served / canceled）の HallCall を履歴として残す件数の上限。
+// 完了済みを消さないと、tick ごとの全件走査とメモリが稼働時間に比例して増え続ける。
+// 履歴は GET /hall-calls の参照用でしかなく、運行判断には使わないので古い順に捨ててよい。
+const maxCompletedHallCalls = 100
+
 // 集約全体の不変条件:
 //   - 階・方向は BuildingSpec を満たす
 //   - (floor, direction) ごとに active な HallCall は最大 1 つ
@@ -351,6 +356,30 @@ func (b *ElevatorBank) AdvanceOneTick() {
 			c.markServed()
 			b.emit(HallCallServed{CallID: c.ID(), Floor: c.Floor(), ElevatorID: *eid})
 		}
+	}
+	b.pruneCompletedHallCalls()
+}
+
+// 完了済みの呼びを新しい順に maxCompletedHallCalls 件だけ残す。active な呼びは対象外
+// （何件あっても消さない）。同時刻は ID 昇順で決定論にする。
+func (b *ElevatorBank) pruneCompletedHallCalls() {
+	completed := make([]*HallCall, 0, len(b.hallCalls))
+	for _, c := range b.hallCalls {
+		if !c.IsActive() {
+			completed = append(completed, c)
+		}
+	}
+	if len(completed) <= maxCompletedHallCalls {
+		return
+	}
+	sort.Slice(completed, func(i, j int) bool {
+		if !completed[i].CreatedAt().Equal(completed[j].CreatedAt()) {
+			return completed[i].CreatedAt().Before(completed[j].CreatedAt())
+		}
+		return completed[i].ID() < completed[j].ID()
+	})
+	for _, c := range completed[:len(completed)-maxCompletedHallCalls] {
+		delete(b.hallCalls, c.ID())
 	}
 }
 

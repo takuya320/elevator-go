@@ -529,6 +529,10 @@ type ElevatorBank struct {
 
 ### `AdvanceOneTick` の手続き
 
+（下記 3 段階のあと、完了済み HallCall を直近 `maxCompletedHallCalls` 件に切り詰める。
+完了済みは参照用の履歴でしかなく、残し続けると tick ごとの走査とメモリが稼働時間に
+比例して増えるため。）
+
 ```text
 1. reassignHallCalls()
    割当先が応答できない（非 running / 「開」保持で他階に留まる）active HallCall を振り直す。
