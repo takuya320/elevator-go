@@ -386,6 +386,14 @@ func (b *ElevatorBank) AdvanceOneTick() {
 	b.pruneCompletedHallCalls()
 }
 
+// 受付の古い順。同時刻は ID 昇順で決定論にする。
+func olderHallCall(a, b *HallCall) bool {
+	if !a.CreatedAt().Equal(b.CreatedAt()) {
+		return a.CreatedAt().Before(b.CreatedAt())
+	}
+	return a.ID() < b.ID()
+}
+
 // 完了済みの呼びを新しい順に maxCompletedHallCalls 件だけ残す。active な呼びは対象外
 // （何件あっても消さない）。同時刻は ID 昇順で決定論にする。
 func (b *ElevatorBank) pruneCompletedHallCalls() {
@@ -398,12 +406,7 @@ func (b *ElevatorBank) pruneCompletedHallCalls() {
 	if len(completed) <= maxCompletedHallCalls {
 		return
 	}
-	sort.Slice(completed, func(i, j int) bool {
-		if !completed[i].CreatedAt().Equal(completed[j].CreatedAt()) {
-			return completed[i].CreatedAt().Before(completed[j].CreatedAt())
-		}
-		return completed[i].ID() < completed[j].ID()
-	})
+	sort.Slice(completed, func(i, j int) bool { return olderHallCall(completed[i], completed[j]) })
 	for _, c := range completed[:len(completed)-maxCompletedHallCalls] {
 		delete(b.hallCalls, c.ID())
 	}
@@ -417,8 +420,13 @@ func (b *ElevatorBank) pruneCompletedHallCalls() {
 //
 // 元の担当号機は、割当が外れた時点でその階へ向かう理由を失う（かご内で同じ階が
 // 押されていれば、その行先としては残る）。
+//
+// 古い呼びから順に振り直す。ID 順（UUID）だと、長く待っている呼びより後から押された
+// 呼びが先に号機を取ることがある。
 func (b *ElevatorBank) reassignHallCalls() {
-	for _, c := range b.HallCalls() {
+	calls := b.HallCalls()
+	sort.SliceStable(calls, func(i, j int) bool { return olderHallCall(calls[i], calls[j]) })
+	for _, c := range calls {
 		if !c.IsActive() || b.assigneeCanRespond(c) {
 			continue
 		}
