@@ -330,7 +330,7 @@ func (b *ElevatorBank) CancelHallCall(id HallCallID) error {
 		return fmt.Errorf("%w: %s", ErrHallCallNotFound, id)
 	}
 	if c.cancel() {
-		b.emit(HallCallCanceled{CallID: id})
+		b.emit(HallCallCanceled{CallID: id, Floor: c.Floor(), Direction: c.Direction()})
 	}
 	return nil
 }

@@ -23,8 +23,12 @@ type HallCallServed struct {
 
 func (HallCallServed) EventName() string { return "hall_call.served" }
 
+// 取り消された呼びは一覧から消えることがある（完了済みは件数上限で間引く）ので、
+// どの階のどちら向きだったかをイベント自身に持たせる。
 type HallCallCanceled struct {
-	CallID HallCallID
+	CallID    HallCallID
+	Floor     Floor
+	Direction Direction
 }
 
 func (HallCallCanceled) EventName() string { return "hall_call.canceled" }
