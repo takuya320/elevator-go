@@ -1120,3 +1120,39 @@ func TestBank_PatchElevator_DoorStateGoesThroughDoorTransitions(t *testing.T) {
 		}
 	})
 }
+
+// 待っている呼びは古い順に振り直す。ID の大小（実運用では UUID）で順番が決まると、
+// 後から押された呼びが先に号機を取ってしまう。
+func TestBank_AdvanceOneTick_ReassignsOldestCallFirst(t *testing.T) {
+	bank := mkBank(t, 1, 10, elevSpec{"ev-1", 1}, elevSpec{"ev-2", 10})
+	clock := 0
+	// 同じ階の上下は別々の号機に割り当たる。先に押した方に、後の ID より大きい ID を付ける。
+	older, _, err := bank.PressHallButton("call-z", NewFloor(5), DirectionUp, fixedClock(&clock))
+	if err != nil {
+		t.Fatalf("PressHallButton(up): %v", err)
+	}
+	newer, _, err := bank.PressHallButton("call-a", NewFloor(5), DirectionDown, fixedClock(&clock))
+	if err != nil {
+		t.Fatalf("PressHallButton(down): %v", err)
+	}
+
+	stopped, running := OperationStateStopped, OperationStateRunning
+	for _, id := range []ElevatorID{"ev-1", "ev-2"} {
+		if _, err := bank.PatchElevator(id, ElevatorPatch{OperationState: &stopped}); err != nil {
+			t.Fatalf("stop %s: %v", id, err)
+		}
+	}
+	bank.AdvanceOneTick() // どちらも waiting に戻る
+	// 1 台だけ戻す。同じ階の逆方向を 1 台で両方は背負えないので、取れるのは先に処理した方。
+	if _, err := bank.PatchElevator("ev-1", ElevatorPatch{OperationState: &running}); err != nil {
+		t.Fatalf("resume ev-1: %v", err)
+	}
+	bank.AdvanceOneTick()
+
+	type state struct{ Older, Newer HallCallStatus }
+	want := state{Older: HallCallStatusAssigned, Newer: HallCallStatusWaiting}
+	got := state{Older: older.Status(), Newer: newer.Status()}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("reassignment order mismatch (-want +got):\n%s", diff)
+	}
+}
