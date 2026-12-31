@@ -44,7 +44,7 @@ Elevator Operation Context
 | Door State      | ドア状態                     |
 | Operation State | 運行状態                     |
 | Dispatch        | 呼び出しにエレベーターを割り当てる行為   |
-| Stop Schedule   | 停止予定階の集合                |
+| Stops           | 号機が応じる停止要求（かご内の行先 + 割当済みホール呼び） |
 | Tick            | シミュレーションの 1 ステップ        |
 | Visible Status  | n 階にいる人から見える派生状態         |
 
@@ -77,7 +77,8 @@ internal/
       hall_call.go
       hall_call_id.go
       hall_call_status.go
-      stop_schedule.go
+      floor_set.go
+      route.go
       elevator.go
       elevator_bank.go
       dispatch_policy.go
@@ -130,7 +131,7 @@ ElevatorBank (Aggregate Root)
 │   ├── Direction (VO)
 │   ├── DoorState (VO)
 │   ├── OperationState (VO)
-│   └── StopSchedule (VO)
+│   └── carCalls (階の集合)     -- かご内で押された行先
 ├── HallCall[] (Entity)
 │   ├── HallCallID (VO)
 │   ├── Floor (VO)
@@ -140,7 +141,9 @@ ElevatorBank (Aggregate Root)
 └── DispatchPolicy (Domain Service)
 ```
 
-`CarCall` は独立 Entity ではなく、`Elevator.StopSchedule` への追加として表現する（点灯状態は `StopSchedule` に含まれているか否かで決まる）。
+`CarCall` は独立 Entity ではなく、`Elevator.carCalls`（階の集合）への追加として表現する（かご内ボタンの点灯は `carCalls` に含まれているか否かで決まる）。
+
+ホール呼びによる停止は `Elevator` に写しを持たない。号機が応じる停止要求（`stops`）は「`carCalls` + この号機に `assigned` な `HallCall`」で、後者は集約が tick ごとに導出して渡す。割当を唯一の事実にすることで、取消・再割当と号機の行き先がずれない（規則は `docs/behavior.md` §2）。
 
 ### クラス図
 
@@ -171,12 +174,13 @@ classDiagram
             -Direction direction
             -DoorState doorState
             -OperationState operationState
-            -StopSchedule stopSchedule
+            -floorSet carCalls
+            -bool returning
             -int doorDwell
             -Floor homeFloor
             -bool autoReturnEnabled
-            +addDestination(Floor)
-            +advanceOneTick()
+            +pressCarButton(Floor)
+            +advanceOneTick(hallStops)
             +openDoor() / closeDoor()
         }
         class HallCall {
@@ -203,10 +207,11 @@ classDiagram
             -Floor max
             +Contains() / CanCall()
         }
-        class StopSchedule {
+        class stops {
             <<Value Object>>
-            -set~Floor~ floors
-            +Add() / Remove() / NextFloor()
+            -floorSet car
+            -hallStop[] hall
+            +heading() / dueAt()
         }
         class ElevatorID {
             <<Value Object>>
@@ -274,7 +279,7 @@ classDiagram
     Elevator *-- Direction
     Elevator *-- DoorState
     Elevator *-- OperationState
-    Elevator *-- StopSchedule
+    Elevator ..> stops : tick ごとに組み立てる
 
     HallCall *-- HallCallID
     HallCall *-- Floor
@@ -282,7 +287,7 @@ classDiagram
     HallCall *-- HallCallStatus
     HallCall ..> ElevatorID : assignedTo
 
-    StopSchedule o-- "*" Floor
+    stops o-- "*" Floor
 
     DispatchPolicy <|.. NearestAvailableElevatorPolicy
 
@@ -318,7 +323,8 @@ classDiagram
 - 同じ `(floor, direction)` で `waiting`/`assigned` の `HallCall` は同時に 1 つまで
 - ホール呼びは必ず `running` のエレベーターに割り当てる、または割当不可エラー
 - `HallCall.assignedElevatorID` が指す `Elevator` は必ず `elevators` に存在する
-- `Elevator.StopSchedule` は `BuildingSpec.Contains` を満たす階のみを含む
+- `Elevator.carCalls` は `BuildingSpec.Contains` を満たす階のみを含む
+- 号機が向かうホール呼びの階は、その号機に `assigned` な `HallCall` の階と常に一致する（号機側に写しを持たないので、ずれようがない）
 
 ---
 
@@ -404,20 +410,23 @@ const (
 )
 ```
 
-### StopSchedule
+### stops（停止要求）
 
-停止予定階の集合。順序は持たず重複排除のみ（移動方向は `Elevator.recalculateDirection` で決める）。
+ある時点で号機が応じるべき停止要求の全体。`Elevator` が tick のたびに組み立てる。
 
 ```go
-type StopSchedule struct{ floors map[int]Floor }
+type hallStop struct{ floor Floor; direction Direction }
 
-func NewStopSchedule() StopSchedule
-func (s *StopSchedule) Add(f Floor)
-func (s *StopSchedule) Remove(f Floor)
-func (s StopSchedule) Has(f Floor) bool
-func (s StopSchedule) IsEmpty() bool
-func (s StopSchedule) Floors() []Floor
+type stops struct {
+    car  floorSet    // かご内の行先
+    hall []hallStop  // 割当済みのホール呼び（集約が導出）
+}
+
+func (s stops) heading(p Floor, d Direction) Direction             // 次に向かう方向
+func (s stops) dueAt(p Floor, d Direction) (depart Direction, due bool) // p で扉を開けるか、開けるなら出発方向
 ```
+
+`floorSet` は重複を持たない階の集合（`add` / `remove` / `has` / `sorted`）。
 
 ### BuildingSpec
 
@@ -440,7 +449,8 @@ type Elevator struct {
     direction      Direction
     doorState      DoorState
     operationState OperationState
-    stopSchedule   StopSchedule
+    carCalls       floorSet // かご内で押された行先だけ
+    returning         bool   // 停止要求が無く、ホーム階へ回送中
     holdOpen          bool   // 「開」ボタン保持中。move も自動閉扉もしない
     doorDwell         int    // 自動閉扉までに扉を開いたまま残す tick 数
     homeFloor         Floor  // 自動帰還の対象階。既定は initialFloor
@@ -450,10 +460,15 @@ type Elevator struct {
 
 ### 責務（自分自身の状態遷移のみ）
 
-- `addDestination(Floor)` — 行き先追加（同階なら即時開扉、`running` 以外なら拒否）
-- `advanceOneTick()` — 1 tick 分の状態遷移（dwell 消費 → 自動閉扉 → 自動帰還の積み直し → 1 階移動 → 到着なら開扉）
+- `pressCarButton(Floor)` — かご内の行先追加（同階なら即時開扉、`running` 以外なら拒否）
+- `answerHallCallHere(Floor, Direction)` — 割り当てられたホール呼びに、いま居る階でそのまま応じられるなら応じて出発方向を約束する
+- `advanceOneTick(hallStops)` — 1 tick 分の状態遷移（dwell 消費 → 自動閉扉と方向の決め直し → 停止判定 → 1 階移動 or 回送）
+- `setOperationState` — 運転状態の変更。`running` を離れると進行方向の約束を消す
 - `openDoor()` / `closeDoor()` — 「開」「閉」ボタン。dwell を 0 に戻して hold-open を切り替える
-- 方向再計算、到着時の開扉は内部メソッド
+- 停止判定と方向の決定は `route.go` の `stops` に委ねる
+
+`direction` は「動いている向き／次に出発する向き」。回送中（`returning`）は動いていても
+誰も乗せていないので、配車と停止判定では idle として扱う（`committedDirection`）。
 
 状態を変えるメソッドはすべて非公開。集約外（usecase など）から `ElevatorBank` を経由せずに
 号機や呼びを書き換えると、割当・イベント発行などの集約不変条件を迂回できてしまうため、
@@ -466,11 +481,7 @@ type Elevator struct {
 
 ### Tick の状態遷移仕様
 
-優先順:
-1. `operationState != running` → 何もしない
-2. `doorState == open` → 閉扉に進める（`closing` 経由）
-3. `stopSchedule.IsEmpty()` → `direction = idle`、終了
-4. 次の停止階に向け 1 階移動 → 到着したら `Remove` + 開扉
+優先順は `docs/behavior.md` §4.1 を参照（一次ソースを 1 か所にするため、ここには写さない）。
 
 ドア開閉を 1 段階遷移 (`opening` → `open` → `closing` → `closed`) にするか即時にするかは MVP の選択。**MVP では即時 (`open`/`closed` の 2 値)** で開始し、後でリッチ化する。
 
@@ -523,7 +534,7 @@ type ElevatorBank struct {
 2. 同じ (floor, direction) で active な呼びがあれば既存を返す（冪等）
 3. 新規 HallCall を作成
 4. DispatchPolicy.SelectElevator で割当先を決定
-5. HallCall.assignTo + Elevator.addDestination
+5. HallCall.assignTo。号機がその階に居てすぐ応じられるなら、その場で served まで進める
 6. hallCalls に登録
 ```
 
@@ -538,11 +549,11 @@ type ElevatorBank struct {
    割当先が応答できない（非 running / 「開」保持で他階に留まる）active HallCall を振り直す。
    候補が無ければ waiting に戻して保持
 2. すべての Elevator に advanceOneTick を委譲
-3. assigned な HallCall について「割当エレベーターが該当階で開扉」なら markServed
+3. assigned な HallCall について「割当エレベーターが該当階で開扉し、出発方向が呼びと合う」なら markServed
 ```
 
 1 を号機の移動より先に置くのは、振り直した号機がその tick から動き出せるようにするため。
-詳細と割り切り（停止号機の schedule を消さない理由）は `docs/behavior.md` §3.4。
+詳細は `docs/behavior.md` §3.4。
 
 ---
 
@@ -564,7 +575,7 @@ type DispatchPolicy interface {
 同階で逆方向の呼びを背負っている号機の除外は policy ではなく集約側（`dispatchCandidates`）で行う。
 policy は純粋関数に保ち、ログから配車決定が再現できるようにしている。
 
-将来候補: 待ち時間最小化、混雑度（`StopSchedule` 量）考慮、SCAN/LOOK による先読み。
+将来候補: 待ち時間最小化、混雑度（抱えている停止要求の量）考慮、SCAN/LOOK による先読み。
 
 ---
 
@@ -704,7 +715,7 @@ type DomainEvent interface{ EventName() string }
 
 type HallCallRequested struct{ CallID HallCallID; Floor Floor; Direction Direction; ElevatorID ElevatorID } // hall_call.requested
 type HallCallServed    struct{ CallID HallCallID; Floor Floor; ElevatorID ElevatorID }                      // hall_call.served
-type HallCallCanceled  struct{ CallID HallCallID }                                                          // hall_call.canceled
+type HallCallCanceled  struct{ CallID HallCallID; Floor Floor; Direction Direction }                        // hall_call.canceled
 type HallCallReassigned struct{ CallID HallCallID; Floor Floor; Direction Direction; ElevatorID ElevatorID } // hall_call.reassigned
 type CarCallRequested  struct{ ElevatorID ElevatorID; Floor Floor }                                         // car_call.requested
 type ElevatorArrived   struct{ ElevatorID ElevatorID; Floor Floor }                                         // elevator.arrived
@@ -715,7 +726,7 @@ type ElevatorStateChanged struct{ ElevatorID ElevatorID; From, To OperationState
 （`PressHallButton` が受付と同時に割当まで進める設計のため）。`HallCallReassigned` の
 `ElevatorID` が空文字なら「引き受けられる号機が無く waiting に戻った」ことを表す
 （API では `elevatorId` フィールドごと省略される）。drain は破壊的で、
-手動 tick のイベントはその HTTP レスポンスにのみ現れる（`docs/behavior.md` §4.3）。
+イベントはその tick の HTTP レスポンスと SSE にだけ現れる（`docs/behavior.md` §4.3）。
 
 ---
 
@@ -763,7 +774,7 @@ type ElevatorStateChanged struct{ ElevatorID ElevatorID; From, To OperationState
 
 ```text
 VO:        Floor, ElevatorID, HallCallID, Direction, DoorState,
-           OperationState, HallCallStatus, StopSchedule, BuildingSpec
+           OperationState, HallCallStatus, BuildingSpec, stops（停止要求と方向の規則）
 Entity:    Elevator, HallCall
 Root:      ElevatorBank
 Service:   DispatchPolicy + NearestAvailableElevatorPolicy
@@ -795,7 +806,7 @@ Handler:   API §4.2 の 16 本すべて
 | `Floor` は `int` の裸                              | `Floor` VO 化                                     |
 | `InMemoryElevator` が `Elevator` インターフェースを実装    | `Elevator` を Entity 化、`ElevatorBank` を Aggregate Root に             |
 | ドア状態 / 運行状態が未表現                                 | `DoorState` / `OperationState` を導入                 |
-| `HallCall` / `StopSchedule` が概念として存在しない          | Entity / VO として明示化                              |
+| `HallCall` / 停止要求が概念として存在しない                 | `HallCall` を Entity に、停止要求を `stops` として明示化  |
 | 範囲外検証は `FloorRange.Contains`                    | `BuildingSpec.Contains` / `CanCall` に集約          |
 
 `internal/domain/elevator` を新設して移行し、旧 `elevator/` パッケージは削除した。

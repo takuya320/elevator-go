@@ -457,7 +457,7 @@ components:
           $ref: '#/components/schemas/FloorRange'
         destinationFloors:
           type: array
-          description: 車内行き先（点灯中ボタン）
+          description: かご内で押された行先（点灯中ボタン）。ホール呼びで向かう階は含まない（assignedHallCalls を見る）。
           items:
             type: integer
         assignedHallCalls:

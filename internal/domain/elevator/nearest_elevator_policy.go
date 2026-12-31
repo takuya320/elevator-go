@@ -7,7 +7,7 @@ import "sort"
 // 優先する。整合する候補が居なければ従来どおり距離最短にフォールバックする。
 //
 // 整合の定義:
-//   - idle: 常に整合
+//   - idle・ホーム階へ回送中: 常に整合（誰も乗せておらず、どこへでも向かえる）
 //   - up + 現在階 ≤ 呼び階: 整合（その階を通過する道中に拾える）
 //   - down + 現在階 ≥ 呼び階: 整合
 //   - 上記以外: 不整合（呼び階を通り過ぎている / 逆方向）
@@ -39,7 +39,7 @@ func (NearestAvailableElevatorPolicy) SelectElevator(call *HallCall, candidates 
 		pool = append(pool, scored{
 			e:          e,
 			distance:   e.CurrentFloor().Distance(call.Floor()),
-			idle:       e.Direction() == DirectionIdle,
+			idle:       e.committedDirection() == DirectionIdle,
 			compatible: directionCompatible(e, call),
 		})
 	}
@@ -62,7 +62,7 @@ func (NearestAvailableElevatorPolicy) SelectElevator(call *HallCall, candidates 
 }
 
 func directionCompatible(e *Elevator, call *HallCall) bool {
-	switch e.Direction() {
+	switch e.committedDirection() {
 	case DirectionIdle:
 		return true
 	case DirectionUp:

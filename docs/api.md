@@ -110,7 +110,7 @@ Go の定数定義と 1:1 対応。
 | `doorState`          | DoorState       |                                 |
 | `operationState`     | OperationState  |                                 |
 | `floorRange`         | object          | 既定は `{ "min": 1, "max": 10 }`。地下は負値 |
-| `destinationFloors`  | int[]           | 車内行き先（点灯中ボタン）              |
+| `destinationFloors`  | int[]           | かご内で押された行先（点灯中ボタン）。ホール呼びで向かう階は含まない（`assignedHallCalls` を見る） |
 | `assignedHallCalls`  | HallCall[]      | 自エレベーターに割当済みのホール呼び       |
 | `doorHoldOpen`       | bool            | 「開」ボタンによる保持中。true の間は移動・自動閉扉なし |
 | `homeFloor`          | int             | 自動帰還の対象階。既定は `initialFloor`   |
@@ -272,7 +272,7 @@ n 階にいる人から見えるエレベーター一覧。
 
 **バリデーション**
 - `destinationFloor` が `FloorRange` 外 → `400 OUT_OF_RANGE`
-- `destinationFloor == currentFloor` → `201`（schedule には積まず即時開扉。`docs/behavior.md` §5 参照）
+- `destinationFloor == currentFloor` → `201`（行先には積まず即時開扉。`docs/behavior.md` §5 参照）
 - `operationState != running` → `409 INVALID_STATE`
 
 ---
@@ -335,7 +335,7 @@ n 階にいる人から見えるエレベーター一覧。
 }
 ```
 
-`doorState` は `open` / `closed` のみ受け付ける。`currentFloor` / `homeFloor` の範囲検証は集約側で行い、外れていれば 400 `OUT_OF_RANGE`。
+`doorState` は `open` / `closed` のみ受け付ける。`closed` は「閉」ボタンと同じ遷移（`doorHoldOpen` も解除）、`open` は到着時の開扉と同じ遷移（dwell のあと自動で閉まる。保持したいときは `doors/open` を使う）。`currentFloor` / `homeFloor` の範囲検証は集約側で行い、外れていれば 400 `OUT_OF_RANGE`。
 
 **Response 200**: `Elevator`
 
@@ -353,7 +353,7 @@ n 階にいる人から見えるエレベーター一覧。
 - `POST /elevators/{elevatorId}/stop` → `operationState` を `stopped`
 - `POST /elevators/{elevatorId}/resume` → `operationState` を `running`
 
-`stopped` の間は tick で一切進まず、かご内行先の追加も 409 `INVALID_STATE`。schedule と direction は保持され、`resume` で続きから動く。
+`stopped` の間は tick で一切進まず、かご内行先の追加も 409 `INVALID_STATE`。かご内の行先は保持され、`resume` で続きから動く。`direction` は止めた時点で `idle` になる（止まっている号機を進行中と見せないため）。抱えていたホール呼びは次の tick で他号機へ振り直される。
 
 **Response 200**: `Elevator`
 
@@ -419,6 +419,9 @@ UI のイベントログから欠ける）。
 付いていれば新しい割当先、省略されていれば引き受けられる号機が無く `waiting` に
 戻ったことを意味する。
 
+`hall_call.canceled` は `callId` に加えて `floor` と `direction` を持つ。取り消された
+呼びは `hallCalls`（active のみ）から消えているので、どの階の呼びだったかはイベントから読む。
+
 ### 8.2 POST `/simulation/reset`
 
 全状態を破棄し、与えた設定で初期化。
@@ -466,7 +469,7 @@ body を空（`Content-Length: 0`）で呼んでも同じ既定値が適用さ�
 | `ElevatorBank.PressHallButton`   | `POST /floors/{floor}/hall-calls`                             |
 | `ElevatorBank.HallCalls`         | `Elevator.assignedHallCalls` → `status != served` で点灯判定      |
 | `ElevatorBank.PressCarButton`    | `POST /elevators/{id}/car-calls`                              |
-| `Elevator.Destinations`          | `Elevator.destinationFloors` に含まれるか = かご内ボタン点灯          |
+| `Elevator.CarCalls`              | `Elevator.destinationFloors` に含まれるか = かご内ボタン点灯          |
 | `ElevatorBank.OpenDoor` / `CloseDoor` | `POST /elevators/{id}/doors/open` ・ `.../doors/close`    |
 | `ElevatorBank.CancelHallCall`    | `DELETE /hall-calls/{callId}`                                 |
 | `ElevatorBank.AdvanceOneTick`    | `POST /simulation/tick`、および auto-ticker → `GET /events`      |

@@ -82,6 +82,8 @@ func eventSnapshotsFromDomain(events []elevator.DomainEvent, ts time.Time) []Eve
 			snap.ElevatorID = strPtr(string(v.ElevatorID))
 		case elevator.HallCallCanceled:
 			snap.CallID = strPtr(string(v.CallID))
+			snap.Floor = intPtr(v.Floor.Value())
+			snap.Direction = strPtr(string(v.Direction))
 		case elevator.HallCallReassigned:
 			snap.CallID = strPtr(string(v.CallID))
 			snap.Floor = intPtr(v.Floor.Value())
@@ -153,7 +155,7 @@ func toVisibleElevatorSnapshot(v elevator.VisibleElevator) VisibleElevatorSnapsh
 }
 
 func toElevatorSnapshot(e *elevator.Elevator, bank *elevator.ElevatorBank) ElevatorSnapshot {
-	dests := e.Destinations()
+	dests := e.CarCalls()
 	floors := make([]int, len(dests))
 	for i, f := range dests {
 		floors[i] = f.Value()

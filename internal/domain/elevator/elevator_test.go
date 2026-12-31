@@ -18,7 +18,7 @@ func mkElevator(t *testing.T, id string, floor int) *Elevator {
 
 func tickN(e *Elevator, n int) {
 	for range n {
-		e.advanceOneTick()
+		e.advanceOneTick(nil)
 	}
 }
 
@@ -39,7 +39,7 @@ func snapshotElevator(e *Elevator) elevatorSnapshot {
 		Direction:      e.Direction(),
 		Door:           e.DoorState(),
 		OperationState: e.OperationState(),
-		Destinations:   floorsToInts(e.Destinations()),
+		Destinations:   floorsToInts(e.CarCalls()),
 		HoldOpen:       e.HoldOpen(),
 	}
 }
@@ -55,7 +55,7 @@ func TestElevator_InitialState(t *testing.T) {
 	}
 }
 
-func TestElevator_addDestination(t *testing.T) {
+func TestElevator_pressCarButton(t *testing.T) {
 	cases := []struct {
 		name      string
 		current   int
@@ -105,7 +105,7 @@ func TestElevator_addDestination(t *testing.T) {
 			if c.opState != "" {
 				e.operationState = c.opState
 			}
-			err := e.addDestination(NewFloor(c.dest))
+			err := e.pressCarButton(NewFloor(c.dest))
 			if c.wantErr != nil {
 				if !errors.Is(err, c.wantErr) {
 					t.Errorf("err = %v, want %v", err, c.wantErr)
@@ -141,8 +141,8 @@ func TestElevator_AdvanceOneTick(t *testing.T) {
 			name: "moves toward next stop",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 3)
-				if err := e.addDestination(NewFloor(5)); err != nil {
-					t.Fatalf("addDestination: %v", err)
+				if err := e.pressCarButton(NewFloor(5)); err != nil {
+					t.Fatalf("pressCarButton: %v", err)
 				}
 				return e
 			},
@@ -156,12 +156,13 @@ func TestElevator_AdvanceOneTick(t *testing.T) {
 			name: "opens door on arrival",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 3)
-				_ = e.addDestination(NewFloor(5))
+				_ = e.pressCarButton(NewFloor(5))
 				return e
 			},
 			ticks: 2,
+			// 先に用事が無いので、着いた時点で進行方向の約束は消える。
 			want: elevatorSnapshot{
-				Floor: 5, Direction: DirectionUp, Door: DoorStateOpen,
+				Floor: 5, Direction: DirectionIdle, Door: DoorStateOpen,
 				OperationState: OperationStateRunning, Destinations: []int{},
 			},
 		},
@@ -169,7 +170,7 @@ func TestElevator_AdvanceOneTick(t *testing.T) {
 			name: "open door stays open during dwell tick",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 5)
-				_ = e.addDestination(NewFloor(5)) // opens door
+				_ = e.pressCarButton(NewFloor(5)) // opens door
 				return e
 			},
 			ticks: 1, // dwell を 1 消費するだけで扉は開いたまま。
@@ -182,7 +183,7 @@ func TestElevator_AdvanceOneTick(t *testing.T) {
 			name: "open door closes after dwell expires",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 5)
-				_ = e.addDestination(NewFloor(5))
+				_ = e.pressCarButton(NewFloor(5))
 				return e
 			},
 			ticks: 2, // dwell 消費 → 閉扉。
@@ -195,7 +196,7 @@ func TestElevator_AdvanceOneTick(t *testing.T) {
 			name: "goes idle when schedule empties",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 3)
-				_ = e.addDestination(NewFloor(5))
+				_ = e.pressCarButton(NewFloor(5))
 				return e
 			},
 			ticks: 5, // 3->4, 4->5 (open), dwell, close, idle
@@ -208,7 +209,7 @@ func TestElevator_AdvanceOneTick(t *testing.T) {
 			name: "stopped does not move",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 3)
-				e.stopSchedule.Add(NewFloor(5))
+				e.carCalls.add(NewFloor(5))
 				e.operationState = OperationStateStopped
 				return e
 			},
@@ -230,8 +231,7 @@ func TestElevator_AdvanceOneTick(t *testing.T) {
 	}
 }
 
-// auto-return オン時、schedule が空かつ非ホーム階なら home に向けて自動的に
-// schedule が積み直されて移動が始まる。
+// auto-return オン時、停止要求が無く非ホーム階なら home へ回送する。
 func TestElevator_AutoReturn(t *testing.T) {
 	mk := func(initial, home int, enabled bool) *Elevator {
 		e := mkElevator(t, "ev-1", initial)
@@ -261,18 +261,18 @@ func TestElevator_AutoReturn(t *testing.T) {
 		}
 		// home に居る間は再度動かない。
 		tickN(e, 3)
-		if e.CurrentFloor().Value() != 1 || len(e.Destinations()) != 0 {
+		if e.CurrentFloor().Value() != 1 || len(e.CarCalls()) != 0 {
 			t.Errorf("home elevator moved unexpectedly: floor=%d dests=%v",
-				e.CurrentFloor().Value(), e.Destinations())
+				e.CurrentFloor().Value(), e.CarCalls())
 		}
 	})
 
-	t.Run("hall call interrupts auto-return", func(t *testing.T) {
+	t.Run("car call interrupts auto-return", func(t *testing.T) {
 		e := mk(10, 1, true)
 		// 1 tick で 10→9 に向かう。途中で 7 へ呼ばれる想定。
-		e.advanceOneTick()
-		if err := e.addDestination(NewFloor(7)); err != nil {
-			t.Fatalf("addDestination: %v", err)
+		e.advanceOneTick(nil)
+		if err := e.pressCarButton(NewFloor(7)); err != nil {
+			t.Fatalf("pressCarButton: %v", err)
 		}
 		// 9→8→7 (open) で 7 に到着。
 		tickN(e, 2)
@@ -293,9 +293,9 @@ func TestElevator_HoldOpen(t *testing.T) {
 			name: "OpenDoor pins door across ticks",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 1)
-				_ = e.addDestination(NewFloor(5))
+				_ = e.pressCarButton(NewFloor(5))
 				e.openDoor()
-				e.advanceOneTick() // hold-open 中は動かない
+				e.advanceOneTick(nil) // hold-open 中は動かない
 				return e
 			},
 			want: elevatorSnapshot{
@@ -307,11 +307,11 @@ func TestElevator_HoldOpen(t *testing.T) {
 			name: "CloseDoor resumes operation",
 			setup: func(t *testing.T) *Elevator {
 				e := mkElevator(t, "ev-1", 1)
-				_ = e.addDestination(NewFloor(5))
+				_ = e.pressCarButton(NewFloor(5))
 				e.openDoor()
-				e.advanceOneTick()
-				e.closeDoor()
-				e.advanceOneTick()
+				e.advanceOneTick(nil)
+				e.closeDoor(nil)
+				e.advanceOneTick(nil)
 				return e
 			},
 			want: elevatorSnapshot{
@@ -421,7 +421,7 @@ func TestElevator_StopOrder_SCAN(t *testing.T) {
 			e := mkElevator(t, "ev-1", c.current)
 			e.direction = c.direction
 			for _, f := range c.stops {
-				_ = e.addDestination(NewFloor(f))
+				_ = e.pressCarButton(NewFloor(f))
 			}
 			got := captureArrivals(e, 30)
 			if diff := cmp.Diff(c.want, got); diff != "" {
@@ -437,12 +437,12 @@ func captureArrivals(e *Elevator, maxTicks int) []int {
 	visited := []int{}
 	prevDoor := e.DoorState()
 	for range maxTicks {
-		e.advanceOneTick()
+		e.advanceOneTick(nil)
 		if prevDoor != DoorStateOpen && e.DoorState() == DoorStateOpen {
 			visited = append(visited, e.CurrentFloor().Value())
 		}
 		prevDoor = e.DoorState()
-		if len(e.Destinations()) == 0 && e.DoorState() == DoorStateClosed {
+		if len(e.CarCalls()) == 0 && e.DoorState() == DoorStateClosed {
 			break
 		}
 	}

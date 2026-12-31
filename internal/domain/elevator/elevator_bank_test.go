@@ -2,6 +2,7 @@ package elevator
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -106,7 +107,7 @@ func TestBank_PressHallButton(t *testing.T) {
 			wantWant: &want{Created: true, Status: HallCallStatusAssigned, Assigned: "ev-1"},
 		},
 		{
-			// 既に呼び階に居る場合、addDestination(currentFloor) は即時開扉するため
+			// 既に呼び階に居る場合、その場で扉を開けて応じるため
 			// dispatch 直後に served までもっていく必要がある。
 			name:  "already at floor -> served immediately",
 			seed:  []elevSpec{{"ev-1", 5}},
@@ -251,7 +252,7 @@ func TestBank_PressCarButton(t *testing.T) {
 				}
 				return
 			}
-			if !ev.HasDestination(NewFloor(c.dest)) {
+			if !slices.ContainsFunc(ev.CarCalls(), NewFloor(c.dest).Equals) {
 				t.Errorf("schedule should contain %d", c.dest)
 			}
 		})
@@ -395,7 +396,7 @@ func TestBank_PatchElevator_StoppedDoesNotMove(t *testing.T) {
 		t.Fatalf("PatchElevator: %v", err)
 	}
 	ev, _ := bank.Elevator("ev-1")
-	ev.stopSchedule.Add(NewFloor(5))
+	ev.carCalls.add(NewFloor(5))
 	bank.AdvanceOneTick()
 	if got := ev.CurrentFloor().Value(); got != 1 {
 		t.Errorf("stopped elevator moved: %d", got)
@@ -796,16 +797,17 @@ func TestBank_AdvanceOneTick_ReassignsCallWhenAssigneeStops(t *testing.T) {
 	bank.AdvanceOneTick()
 
 	type state struct {
-		Status        HallCallStatus
-		Assignee      string
-		Ev2HasDestTo5 bool
+		Status   HallCallStatus
+		Assignee string
+		Ev2Floor int
 	}
 	ev2, _ := bank.Elevator("ev-2")
-	got := state{Status: call.Status(), Ev2HasDestTo5: ev2.HasDestination(NewFloor(5))}
+	// 振り直した tick のうちに新しい担当が動き出す（10F → 9F）。
+	got := state{Status: call.Status(), Ev2Floor: ev2.CurrentFloor().Value()}
 	if eid := call.AssignedElevatorID(); eid != nil {
 		got.Assignee = string(*eid)
 	}
-	want := state{Status: HallCallStatusAssigned, Assignee: "ev-2", Ev2HasDestTo5: true}
+	want := state{Status: HallCallStatusAssigned, Assignee: "ev-2", Ev2Floor: 9}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("reassignment mismatch (-want +got):\n%s", diff)
 	}
@@ -1074,5 +1076,83 @@ func TestBank_AddElevator_RejectsBeyondMaxElevators(t *testing.T) {
 	}
 	if diff := cmp.Diff(MaxElevators, len(bank.Elevators())); diff != "" {
 		t.Errorf("elevator count mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// PATCH の doorState は扉の状態機械を通す。保持や dwell と食い違う状態を作らない。
+func TestBank_PatchElevator_DoorStateGoesThroughDoorTransitions(t *testing.T) {
+	type state struct {
+		Door     DoorState
+		HoldOpen bool
+	}
+	snap := func(e *Elevator) state { return state{Door: e.DoorState(), HoldOpen: e.HoldOpen()} }
+
+	t.Run("closed releases hold-open and stays closed", func(t *testing.T) {
+		bank := mkBank(t, 1, 10, elevSpec{"ev-1", 3})
+		if _, err := bank.OpenDoor("ev-1"); err != nil {
+			t.Fatalf("OpenDoor: %v", err)
+		}
+		closed := DoorStateClosed
+		ev, err := bank.PatchElevator("ev-1", ElevatorPatch{DoorState: &closed})
+		if err != nil {
+			t.Fatalf("PatchElevator: %v", err)
+		}
+		bank.AdvanceOneTick()
+		if diff := cmp.Diff(state{Door: DoorStateClosed}, snap(ev)); diff != "" {
+			t.Errorf("after patch closed + tick mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("open stays open for the dwell then closes", func(t *testing.T) {
+		bank := mkBank(t, 1, 10, elevSpec{"ev-1", 3})
+		open := DoorStateOpen
+		ev, err := bank.PatchElevator("ev-1", ElevatorPatch{DoorState: &open})
+		if err != nil {
+			t.Fatalf("PatchElevator: %v", err)
+		}
+		bank.AdvanceOneTick()
+		afterDwell := snap(ev)
+		bank.AdvanceOneTick()
+		got := []state{afterDwell, snap(ev)}
+		want := []state{{Door: DoorStateOpen}, {Door: DoorStateClosed}}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("door after patch open mismatch (-want +got):\n%s", diff)
+		}
+	})
+}
+
+// 待っている呼びは古い順に振り直す。ID の大小（実運用では UUID）で順番が決まると、
+// 後から押された呼びが先に号機を取ってしまう。
+func TestBank_AdvanceOneTick_ReassignsOldestCallFirst(t *testing.T) {
+	bank := mkBank(t, 1, 10, elevSpec{"ev-1", 1}, elevSpec{"ev-2", 10})
+	clock := 0
+	// 同じ階の上下は別々の号機に割り当たる。先に押した方に、後の ID より大きい ID を付ける。
+	older, _, err := bank.PressHallButton("call-z", NewFloor(5), DirectionUp, fixedClock(&clock))
+	if err != nil {
+		t.Fatalf("PressHallButton(up): %v", err)
+	}
+	newer, _, err := bank.PressHallButton("call-a", NewFloor(5), DirectionDown, fixedClock(&clock))
+	if err != nil {
+		t.Fatalf("PressHallButton(down): %v", err)
+	}
+
+	stopped, running := OperationStateStopped, OperationStateRunning
+	for _, id := range []ElevatorID{"ev-1", "ev-2"} {
+		if _, err := bank.PatchElevator(id, ElevatorPatch{OperationState: &stopped}); err != nil {
+			t.Fatalf("stop %s: %v", id, err)
+		}
+	}
+	bank.AdvanceOneTick() // どちらも waiting に戻る
+	// 1 台だけ戻す。同じ階の逆方向を 1 台で両方は背負えないので、取れるのは先に処理した方。
+	if _, err := bank.PatchElevator("ev-1", ElevatorPatch{OperationState: &running}); err != nil {
+		t.Fatalf("resume ev-1: %v", err)
+	}
+	bank.AdvanceOneTick()
+
+	type state struct{ Older, Newer HallCallStatus }
+	want := state{Older: HallCallStatusAssigned, Newer: HallCallStatusWaiting}
+	got := state{Older: older.Status(), Newer: newer.Status()}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("reassignment order mismatch (-want +got):\n%s", diff)
 	}
 }

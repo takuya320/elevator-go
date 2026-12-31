@@ -14,15 +14,19 @@ type Elevator struct {
 	direction      Direction
 	doorState      DoorState
 	operationState OperationState
-	stopSchedule   StopSchedule
+	// かご内で押された行先だけを持つ。ホール呼びによる停止は持たない（route.go 参照）。
+	carCalls floorSet
+	// 停止要求が無く、自動帰還でホーム階へ回送している間だけ true。direction は
+	// 動いている向きを示すが、回送中は誰も乗せていないので配車上は空き号機として扱う。
+	returning bool
 	// 「開」ボタンが押された後、明示的に「閉」が押されるまで true。
 	// 真である間は AdvanceOneTick が move も自動閉扉もしない。
 	holdOpen bool
 	// 自動閉扉前に扉を開いたまま残す残り tick 数。到着・同階指定で扉が開くたびに
 	// doorDwellTicks にリセットされる。0 になった次の tick で自動閉扉する。
 	doorDwell int
-	// 自動帰還用の「ホーム階」。schedule が空かつ自動帰還オンで現在階と異なる時、
-	// AdvanceOneTick が schedule に積み直して移動を再開する。
+	// 自動帰還用の「ホーム階」。停止要求が無く自動帰還オンで現在階と異なる時、
+	// AdvanceOneTick がこの階へ向けて回送する。
 	homeFloor Floor
 	// true のとき空き状態で homeFloor に自動的に戻る。
 	autoReturnEnabled bool
@@ -35,7 +39,7 @@ func NewElevator(id ElevatorID, initial Floor) *Elevator {
 		direction:      DirectionIdle,
 		doorState:      DoorStateClosed,
 		operationState: OperationStateRunning,
-		stopSchedule:   NewStopSchedule(),
+		carCalls:       newFloorSet(),
 		homeFloor:      initial,
 	}
 }
@@ -46,8 +50,8 @@ func (e *Elevator) Direction() Direction           { return e.direction }
 func (e *Elevator) DoorState() DoorState           { return e.doorState }
 func (e *Elevator) OperationState() OperationState { return e.operationState }
 func (e *Elevator) IsRunning() bool                { return e.operationState == OperationStateRunning }
-func (e *Elevator) HasDestination(f Floor) bool    { return e.stopSchedule.Has(f) }
-func (e *Elevator) Destinations() []Floor          { return e.stopSchedule.Floors() }
+func (e *Elevator) CarCalls() []Floor              { return e.carCalls.sorted() }
+func (e *Elevator) IsReturningHome() bool          { return e.returning }
 func (e *Elevator) HomeFloor() Floor               { return e.homeFloor }
 func (e *Elevator) AutoReturnEnabled() bool        { return e.autoReturnEnabled }
 func (e *Elevator) IsAtFloorWithDoorOpen(f Floor) bool {
@@ -65,19 +69,27 @@ func (e *Elevator) openDoor() {
 }
 
 // 閉ボタン: hold-open を解除し扉を閉じる。次 tick から通常の運行に戻る。
-// 残っていた dwell も即時消費したいので 0 にする。
-func (e *Elevator) closeDoor() {
+// 残っていた dwell も即時消費したいので 0 にする。出発方向の約束は自動閉扉と同じく
+// 決め直す。
+func (e *Elevator) closeDoor(hall []hallStop) {
 	e.doorState = DoorStateClosed
 	e.holdOpen = false
 	e.doorDwell = 0
+	if e.IsRunning() {
+		e.redecideDirection(hall)
+	}
 }
 
 func (e *Elevator) HoldOpen() bool { return e.holdOpen }
 
-// 「開」保持中は閉が押されるまで動かないので、他階の呼びには応答できない。
-// 保持している階そのものの呼びは、扉が開いているのでその場で応答できる。
-func (e *Elevator) isHeldAwayFrom(f Floor) bool {
-	return e.holdOpen && !e.currentFloor.Equals(f)
+// 「開」保持中は閉が押されるまで動かず、出発方向の約束も変わらない。その間に
+// 応じられるのは、保持している階の、約束と同じ方向の呼びだけ。他階の呼びも、同じ階の
+// 逆方向の呼びも、閉が押されるまで応じられない。
+func (e *Elevator) isHeldUnableToAnswer(f Floor, d Direction) bool {
+	if !e.holdOpen {
+		return false
+	}
+	return !e.currentFloor.Equals(f) || !canServe(e.committedDirection(), d)
 }
 
 // 到着または同階指定で扉を開けるときの共通処理。dwell を doorDwellTicks に
@@ -91,9 +103,38 @@ func (e *Elevator) openDoorOnArrival() {
 func (e *Elevator) setHomeFloor(f Floor)        { e.homeFloor = f }
 func (e *Elevator) setAutoReturnEnabled(b bool) { e.autoReturnEnabled = b }
 
-// 行先 == 現在階のときは schedule に積まずに即座に開扉する。
+// 応じる約束をしている方向。回送中は動いていても約束が無いので idle。
+// 配車・停止判定・呼びの消化はすべてこちらを見る（direction を直接見ない）。
+func (e *Elevator) committedDirection() Direction {
+	if e.returning {
+		return DirectionIdle
+	}
+	return e.direction
+}
+
+// 運転を止めると進行方向の約束も消える。残すと、止まっている号機が「上昇中」と
+// 表示される。再開時は残っている停止要求から決め直す（idle のまま扉を開けて再開
+// すると、上へ出るはずの停止で下の呼びまで受けてしまう）。
+func (e *Elevator) setOperationState(s OperationState, hall []hallStop) {
+	e.operationState = s
+	if s != OperationStateRunning {
+		e.direction = DirectionIdle
+		e.returning = false
+		return
+	}
+	e.redecideDirection(hall)
+}
+
+// 残っている停止要求から、次に向かう方向を決め直す。
+func (e *Elevator) redecideDirection(hall []hallStop) {
+	s := stops{car: e.carCalls, hall: hall}
+	e.direction = s.heading(e.currentFloor, e.committedDirection())
+	e.returning = false
+}
+
+// 行先 == 現在階のときは積まずに即座に開扉する。
 // 範囲検証は集約 (ElevatorBank) 側で行う前提。
-func (e *Elevator) addDestination(f Floor) error {
+func (e *Elevator) pressCarButton(f Floor) error {
 	if !e.IsRunning() {
 		return fmt.Errorf("%w: elevator=%s state=%s", ErrElevatorNotRunning, e.id, e.operationState)
 	}
@@ -101,78 +142,108 @@ func (e *Elevator) addDestination(f Floor) error {
 		e.openDoorOnArrival()
 		return nil
 	}
-	e.stopSchedule.Add(f)
+	e.carCalls.add(f)
 	return nil
+}
+
+// 割り当てられたホール呼びに、いま居る階でそのまま応じられるなら応じる。
+// 応じた場合は出発方向を呼びの方向に確定する（扉が開いている間、同じ階の逆方向の
+// 呼びまで飲み込まないようにするため）。逆方向に約束済みなら応じず、呼びは停止要求
+// として残って戻りで拾われる。
+func (e *Elevator) answerHallCallHere(f Floor, d Direction) bool {
+	if !e.currentFloor.Equals(f) || !canServe(e.committedDirection(), d) {
+		return false
+	}
+	e.openDoorOnArrival()
+	e.direction = d
+	e.returning = false
+	return true
 }
 
 // 状態遷移は優先順に評価する:
 //  1. running 以外なら何もしない
-//  2. 開扉中: dwell が残っていれば消費して扉開のまま待機。
-//     dwell が尽きていれば閉扉（schedule 空なら idle へ）。
-//  3. schedule 空: 自動帰還オン & 非ホーム階なら home を積み直してフォールスルー、
-//     それ以外は idle にする
-//  4. 次目的階へ 1 階移動。到着時は schedule から削除し開扉（dwell リセット）。
-func (e *Elevator) advanceOneTick() {
+//  2. 「開」保持中: 扉を開けたまま動かない
+//  3. 開扉中: dwell が残っていれば消費して待機。尽きていれば閉扉し、残りの停止要求
+//     から次に向かう方向を決め直す
+//  4. いまの階が停止対象なら扉を開ける
+//  5. 停止要求が無い: 自動帰還オン & 非ホーム階ならホーム階へ 1 階回送、それ以外は idle
+//  6. 次に向かう方向へ 1 階移動。着いた階が停止対象なら開扉（dwell リセット）
+//
+// hall は集約が導出した「この号機に割当済みのホール呼び」。
+func (e *Elevator) advanceOneTick(hall []hallStop) {
 	if e.operationState != OperationStateRunning {
 		return
 	}
 	if e.holdOpen {
-		// 「開」ボタン保持中は move も自動閉扉もしない（扉開のままその場で待機）。
 		e.doorState = DoorStateOpen
 		return
 	}
+	s := stops{car: e.carCalls, hall: hall}
 	if e.doorState == DoorStateOpen {
 		if e.doorDwell > 0 {
-			// 「扉開きの tick → dwell tick → 閉扉 tick」の中間。扉は開いたまま、
-			// schedule や direction には触れない。
 			e.doorDwell--
 			return
 		}
 		e.doorState = DoorStateClosed
-		// 出発方向のコミットが残ったまま閉扉すると、同階で逆方向の hall call を
-		// 受けたとき「方向不整合のまま即時 serve しない」状態に陥り call が詰まる。
-		// 次に行く階が無いなら閉扉と同 tick で idle に戻し、コミットを解除する。
-		if e.stopSchedule.IsEmpty() && !e.shouldAutoReturn() {
-			e.direction = DirectionIdle
-		}
+		// 到着時に決めた出発方向は、扉が開いている間に行先が押されなければ空振りに
+		// なる。残したまま閉めると、用事の無い方向へ約束し続けて逆方向の呼びを
+		// 断ってしまうので、閉扉のたびに決め直す。
+		e.redecideDirection(hall)
 		return
 	}
-	if e.stopSchedule.IsEmpty() {
-		if e.shouldAutoReturn() {
-			// 空き状態でホーム階に居ない時は home を schedule に積み直して通常の
-			// 移動ルートに合流させる。次の if 以降で 1 階分動く。
-			e.stopSchedule.Add(e.homeFloor)
-		} else {
-			e.direction = DirectionIdle
-			return
-		}
-	}
-	target, ok := e.stopSchedule.NextFloor(e.currentFloor, e.direction)
-	if !ok {
-		e.direction = DirectionIdle
+	if e.stopIfDue(s) {
 		return
 	}
-	if e.currentFloor.Equals(target) {
-		// 防御的: addDestination(current) は schedule に積まないので通常は到達しない。
-		e.stopSchedule.Remove(e.currentFloor)
-		e.openDoorOnArrival()
+	d := s.heading(e.currentFloor, e.committedDirection())
+	if d == DirectionIdle {
+		e.returnHome()
 		return
 	}
-	if target.Value() > e.currentFloor.Value() {
-		e.direction = DirectionUp
+	e.returning = false
+	e.move(d)
+	e.stopIfDue(s)
+}
+
+func (e *Elevator) stopIfDue(s stops) bool {
+	depart, due := s.dueAt(e.currentFloor, e.committedDirection())
+	if !due {
+		return false
+	}
+	e.carCalls.remove(e.currentFloor)
+	e.openDoorOnArrival()
+	e.direction = depart
+	e.returning = false
+	return true
+}
+
+func (e *Elevator) move(d Direction) {
+	e.direction = d
+	if d == DirectionUp {
 		e.currentFloor = e.currentFloor.Above()
 	} else {
-		e.direction = DirectionDown
 		e.currentFloor = e.currentFloor.Below()
-	}
-	if e.currentFloor.Equals(target) {
-		e.stopSchedule.Remove(e.currentFloor)
-		e.openDoorOnArrival()
 	}
 }
 
-func (e *Elevator) shouldAutoReturn() bool {
-	return e.autoReturnEnabled && !e.currentFloor.Equals(e.homeFloor)
+// ホーム階は停止要求として積まず、用事が無い tick ごとに向かう先として導出する。
+// 積んでしまうと、回送中にホーム階を変えたり自動帰還を切ったりしても古い階へ向かう。
+func (e *Elevator) returnHome() {
+	if !e.autoReturnEnabled || e.currentFloor.Equals(e.homeFloor) {
+		e.direction = DirectionIdle
+		e.returning = false
+		return
+	}
+	if e.homeFloor.Value() > e.currentFloor.Value() {
+		e.move(DirectionUp)
+	} else {
+		e.move(DirectionDown)
+	}
+	e.returning = true
+	if e.currentFloor.Equals(e.homeFloor) {
+		e.openDoorOnArrival()
+		e.direction = DirectionIdle
+		e.returning = false
+	}
 }
 
 func (e *Elevator) VisibleStatusFrom(viewer Floor) VisibleElevatorStatus {
